@@ -314,7 +314,12 @@ if command -v rg &> /dev/null; then
     echo -e "${GREEN}✓${NC} ripgrep found"
 else
     echo -e "${YELLOW}⚠${NC} ripgrep not found (file search will use grep fallback)"
-    read -p "Install ripgrep for faster search? [Y/n] " -n 1 -r
+    # Only prompt when a terminal is attached. Under `curl | bash` stdin is already
+    # drained by the download, so a bare read would hit EOF and abort this script.
+    REPLY="n"
+    if (: </dev/tty) 2>/dev/null; then
+        read -p "Install ripgrep for faster search? [Y/n] " -n 1 -r < /dev/tty || REPLY="n"
+    fi
     echo
     if [[ $REPLY =~ ^[Yy]$ ]] || [[ -z $REPLY ]]; then
         INSTALLED=false
@@ -417,17 +422,17 @@ else
         # Touch the file just in case it doesn't exist yet but was selected
         touch "$SHELL_CONFIG" 2>/dev/null || true
 
-        if ! echo "$PATH" | tr ':' '\n' | grep -q "^$HOME/.local/bin$"; then
-            if ! grep -q '\.local/bin' "$SHELL_CONFIG" 2>/dev/null; then
-                echo "" >> "$SHELL_CONFIG"
-                echo "# Hermes Agent — ensure ~/.local/bin is on PATH" >> "$SHELL_CONFIG"
-                echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$SHELL_CONFIG"
-                echo -e "${GREEN}✓${NC} Added ~/.local/bin to PATH in $SHELL_CONFIG"
-            else
-                echo -e "${GREEN}✓${NC} ~/.local/bin already in $SHELL_CONFIG"
-            fi
+        # Persist the PATH entry in the shell rc file. Checking the live PATH is
+        # not enough: a parent installer can export ~/.local/bin before calling
+        # us, which made this block skip the rc write and leave `hermes`
+        # unreachable in the next shell.
+        if grep -qs '\.local/bin' "$SHELL_CONFIG"; then
+            echo -e "${GREEN}✓${NC} ~/.local/bin already in $SHELL_CONFIG"
         else
-            echo -e "${GREEN}✓${NC} ~/.local/bin already on PATH"
+            echo "" >> "$SHELL_CONFIG"
+            echo "# Hermes Agent — ensure ~/.local/bin is on PATH" >> "$SHELL_CONFIG"
+            echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$SHELL_CONFIG"
+            echo -e "${GREEN}✓${NC} Added ~/.local/bin to PATH in $SHELL_CONFIG"
         fi
     fi
 fi
