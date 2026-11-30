@@ -82,9 +82,55 @@ if [ ! -x "$VENV_PYTHON" ]; then
   exit 1
 fi
 
+# Locate the hermes CLI. Cron and `ssh host 'bash script'` start with a PATH
+# that excludes ~/.local/bin, so `command -v hermes` fails there even though the
+# install is healthy — which used to skip passes 3 and 4 silently. Resolve the
+# binary once, export it as HERMES_BIN, and put its directory on PATH so the
+# Python passes use the same install.
+if [ -z "${HERMES_BIN:-}" ]; then
+  if command -v hermes >/dev/null 2>&1; then
+    HERMES_BIN="$(command -v hermes)"
+  else
+    for candidate in \
+      "$HOME/.local/bin/hermes" \
+      "$HOME/.hermes/hermes-agent/venv/bin/hermes" \
+      "$HOME/.hermes/hermes-agent/.venv/bin/hermes"; do
+      if [ -x "$candidate" ]; then
+        HERMES_BIN="$candidate"
+        break
+      fi
+    done
+  fi
+fi
+if [ -n "${HERMES_BIN:-}" ] && [ -x "${HERMES_BIN:-}" ]; then
+  export HERMES_BIN
+  export PATH="$(dirname "$HERMES_BIN"):$PATH"
+else
+  HERMES_BIN=""
+fi
+
 success "All prerequisites met."
 info "Vault: $OBSIDIAN_VAULT_DIR"
 info "Python: $VENV_PYTHON"
+if [ -n "$HERMES_BIN" ]; then
+  info "Hermes CLI: $HERMES_BIN"
+else
+  warn "Hermes CLI not found (PATH, ~/.local/bin, repo venv). Passes 3 and 4 will be skipped."
+  warn "Fix: set HERMES_BIN=/path/to/hermes, or run the setup script to restore the symlink."
+fi
+
+# Passes 3 and 4 shell out to `hermes -z`, which needs an inference provider.
+# Without one every call exits 1 and the passes look broken instead of unconfigured.
+if [ -n "$HERMES_BIN" ]; then
+  HAS_API_KEY=false
+  if [ -f "$HERMES_ENV" ] && grep -qE '^[A-Z0-9_]*API_KEY=.+' "$HERMES_ENV" 2>/dev/null; then
+    HAS_API_KEY=true
+  fi
+  if [ ! -f "$HOME/.hermes/config.yaml" ] && [ "$HAS_API_KEY" = false ]; then
+    warn "No inference provider configured: ~/.hermes/config.yaml is missing and .env has no API key."
+    warn "Passes 3 and 4 will fail until you run: hermes model"
+  fi
+fi
 echo
 
 # Auto-initialize Second Brain folder structure
@@ -198,18 +244,18 @@ info "== Pass 2: document parsing =="
 
 echo
 info "== Pass 3: memory consolidation =="
-if command -v hermes >/dev/null 2>&1; then
+if [ -n "$HERMES_BIN" ]; then
   "$VENV_PYTHON" "$SCRIPT_DIR/consolidate_memory.py" || warn "Pass 3 failed."
 else
-  warn "hermes CLI not found on PATH — skipping memory consolidation."
+  warn "hermes CLI not found — skipping memory consolidation (set HERMES_BIN=/path/to/hermes)."
 fi
 
 echo
 info "== Pass 4: wiki ingest =="
-if command -v hermes >/dev/null 2>&1; then
+if [ -n "$HERMES_BIN" ]; then
   "$VENV_PYTHON" "$SCRIPT_DIR/wiki_ingest.py" || warn "Pass 4 failed."
 else
-  warn "hermes CLI not found on PATH — skipping wiki ingest."
+  warn "hermes CLI not found — skipping wiki ingest (set HERMES_BIN=/path/to/hermes)."
 fi
 
 echo

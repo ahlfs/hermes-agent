@@ -21,6 +21,8 @@ plain system python3 is fine (no venv needed).
 Env vars:
     OBSIDIAN_VAULT_DIR             path to the Obsidian vault (preferred)
     SECOND_BRAIN_VAULT             fallback vault path (default: ~/obsidian/memo)
+    HERMES_BIN                     explicit path to the hermes CLI (else: PATH,
+                                   then ~/.local/bin, then the repo venv)
     HERMES_CONSOLIDATE_TIMEOUT     per-note timeout in seconds (default: 120)
     HERMES_CONSOLIDATE_MAX_CHARS   truncate note content sent per prompt (default: 8000)
 """
@@ -31,7 +33,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _vault import resolve_vault
+from _hermes_cli import NOT_FOUND_MSG, resolve_hermes
+from _vault import normalize_state_keys, resolve_vault, state_key
 
 VAULT_ROOT = resolve_vault()
 NOTE_DIRS = [
@@ -59,7 +62,7 @@ def load_state() -> dict:
     if not STATE_FILE.exists():
         return {}
     try:
-        return json.loads(STATE_FILE.read_text(encoding="utf-8"))
+        return normalize_state_keys(json.loads(STATE_FILE.read_text(encoding="utf-8")))
     except (json.JSONDecodeError, OSError):
         return {}
 
@@ -83,13 +86,18 @@ def main() -> int:
         return 0
 
     state = load_state()
-    pending = [n for n in notes if state.get(str(n)) != n.stat().st_mtime]
+    pending = [n for n in notes if state.get(state_key(n)) != n.stat().st_mtime]
 
     if not pending:
         print(f"All {len(notes)} note(s) already consolidated into memory.")
         return 0
 
     print(f"Found {len(pending)} note(s) to consolidate (of {len(notes)} total).")
+
+    hermes_bin = resolve_hermes()
+    if hermes_bin is None:
+        print(NOT_FOUND_MSG, file=sys.stderr)
+        return 1
 
     failures = 0
     for note_path in pending:
@@ -101,13 +109,13 @@ def main() -> int:
         print(f"Consolidating {note_path.relative_to(VAULT_ROOT)}...")
         try:
             result = subprocess.run(
-                ["hermes", "-z", prompt, "-t", "memory", "--yolo"],
+                [hermes_bin, "-z", prompt, "-t", "memory", "--yolo"],
                 capture_output=True,
                 text=True,
                 timeout=TIMEOUT_S,
             )
         except FileNotFoundError:
-            print("hermes CLI not found on PATH.", file=sys.stderr)
+            print(f"hermes CLI vanished: {hermes_bin}", file=sys.stderr)
             return 1
         except subprocess.TimeoutExpired:
             failures += 1
@@ -121,7 +129,7 @@ def main() -> int:
 
         summary = result.stdout.strip().replace("\n", " ")[:200]
         print(f"  -> {summary}")
-        state[str(note_path)] = note_path.stat().st_mtime
+        state[state_key(note_path)] = note_path.stat().st_mtime
 
     save_state(state)
     processed = len(pending) - failures

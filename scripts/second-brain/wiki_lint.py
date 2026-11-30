@@ -29,6 +29,7 @@ from collections import defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _hermes_cli import resolve_hermes
 from _vault import resolve_vault
 
 VAULT_ROOT = resolve_vault()
@@ -265,6 +266,11 @@ def check_contradictions(pages: list[Path], page_links: dict[str, list[str]]) ->
     checked: set[tuple[str, str]] = set()
     findings: list[dict] = []
 
+    hermes_bin = resolve_hermes()
+    if hermes_bin is None:
+        print("hermes CLI not found — skipping contradiction checks.", file=sys.stderr)
+        return findings
+
     for title, links in page_links.items():
         if title not in all_titles:
             continue
@@ -284,7 +290,7 @@ def check_contradictions(pages: list[Path], page_links: dict[str, list[str]]) ->
                 title_b=linked_title, content_b=content_b[:4000],
             )
 
-            cmd = ["hermes", "-z", prompt]
+            cmd = [hermes_bin, "-z", prompt]
             if MODEL:
                 cmd += ["-m", MODEL]
             try:

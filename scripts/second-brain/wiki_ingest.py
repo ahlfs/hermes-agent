@@ -24,6 +24,8 @@ API key). No third-party Python deps, so plain system python3 is fine.
 Env vars:
     OBSIDIAN_VAULT_DIR         vault path (preferred)
     SECOND_BRAIN_VAULT         fallback vault path (default: ~/obsidian/memo)
+    HERMES_BIN                 explicit path to the hermes CLI (else: PATH,
+                               then ~/.local/bin, then the repo venv)
     HERMES_WIKI_MODEL          optional model override for `hermes -z -m ...`
     HERMES_WIKI_TIMEOUT        per-note timeout seconds (default: 180)
     HERMES_WIKI_MAX_NOTE       truncate note chars sent to the agent (default: 8000)
@@ -38,7 +40,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _vault import resolve_vault
+from _hermes_cli import NOT_FOUND_MSG, resolve_hermes
+from _vault import normalize_state_keys, resolve_vault, state_key
 
 VAULT_ROOT = resolve_vault()
 NOTES_DIRS = [
@@ -109,7 +112,7 @@ def load_state() -> dict:
     if not STATE_FILE.exists():
         return {}
     try:
-        return json.loads(STATE_FILE.read_text(encoding="utf-8"))
+        return normalize_state_keys(json.loads(STATE_FILE.read_text(encoding="utf-8")))
     except (json.JSONDecodeError, OSError):
         return {}
 
@@ -276,13 +279,16 @@ def read_or(path: Path, fallback: str) -> str:
 
 
 def call_agent(prompt: str) -> tuple[str | None, str]:
-    cmd = ["hermes", "-z", prompt]
+    hermes_bin = resolve_hermes()
+    if hermes_bin is None:
+        return None, NOT_FOUND_MSG
+    cmd = [hermes_bin, "-z", prompt]
     if MODEL:
         cmd += ["-m", MODEL]
     try:
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT_S)
     except FileNotFoundError:
-        return None, "hermes CLI not found on PATH"
+        return None, f"hermes CLI vanished: {hermes_bin}"
     except subprocess.TimeoutExpired:
         return None, f"timed out after {TIMEOUT_S}s"
     if result.returncode != 0:
@@ -301,7 +307,7 @@ def main() -> int:
         return 0
 
     state = load_state()
-    pending = [n for n in notes if state.get(str(n)) != n.stat().st_mtime]
+    pending = [n for n in notes if state.get(state_key(n)) != n.stat().st_mtime]
     if not pending:
         print(f"All {len(notes)} note(s) already ingested into the wiki.")
         return 0
@@ -367,7 +373,7 @@ def main() -> int:
 
         # Mark processed even when there was no durable content, so we don't
         # re-spend tokens on the same note every run.
-        state[str(note_path)] = note_path.stat().st_mtime
+        state[state_key(note_path)] = note_path.stat().st_mtime
 
     save_state(state)
     processed = len(pending) - failures

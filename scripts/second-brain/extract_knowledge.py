@@ -16,6 +16,7 @@ from pathlib import Path
 # Fix local imports for IDE/LSP
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+from _hermes_cli import resolve_hermes  # type: ignore
 from _vault import resolve_vault  # type: ignore
 from sb_utils import call_hermes_api  # type: ignore
 
@@ -124,7 +125,10 @@ try:
             research_prompt = f"""Conduct focused research on: {research_query}.
 Provide a clean, comprehensive markdown summary explaining the architecture, key mechanics, and industry best practices."""
             try:
-                web_cmd = ["hermes", "-z", research_prompt, "-t", "web", "--yolo"]
+                hermes_bin = resolve_hermes()
+                if hermes_bin is None:
+                    raise RuntimeError("hermes CLI not found (set HERMES_BIN or add ~/.local/bin to PATH)")
+                web_cmd = [hermes_bin, "-z", research_prompt, "-t", "web", "--yolo"]
                 web_res = subprocess.run(web_cmd, capture_output=True, text=True, timeout=120)
                 if web_res.returncode == 0 and web_res.stdout.strip():
                     body_content += f"\n\n## Extended Research & Best Practices\n{web_res.stdout.strip()}"

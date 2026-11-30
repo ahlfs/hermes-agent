@@ -22,15 +22,24 @@ SYNC_SCRIPT="$SCRIPT_DIR/sync-second-brain.sh"
 SKILLS_SCRIPT="$SCRIPT_DIR/sync-skills.sh"
 REFLECTION_SCRIPT="$SCRIPT_DIR/daily-reflection.sh"
 
-# Find hermes binary
-HERMES_BIN="$(which hermes 2>/dev/null || true)"
+# Find hermes binary (cron has no shell rc, so fall back to the install paths)
+HERMES_BIN="${HERMES_BIN:-$(which hermes 2>/dev/null || true)}"
 if [ -z "$HERMES_BIN" ]; then
-  HERMES_BIN="$HOME/.hermes/hermes-agent/venv/bin/hermes"
+  for candidate in \
+    "$HOME/.local/bin/hermes" \
+    "$HOME/.hermes/hermes-agent/venv/bin/hermes" \
+    "$HOME/.hermes/hermes-agent/.venv/bin/hermes"; do
+    if [ -x "$candidate" ]; then
+      HERMES_BIN="$candidate"
+      break
+    fi
+  done
 fi
-if [ ! -x "$HERMES_BIN" ]; then
-  error "hermes binary not found. Please ensure Hermes is installed."
+if [ ! -x "${HERMES_BIN:-}" ]; then
+  error "hermes binary not found. Set HERMES_BIN=/path/to/hermes and retry."
   exit 1
 fi
+export HERMES_BIN
 
 info "Setting up Hermes Cron Jobs..."
 

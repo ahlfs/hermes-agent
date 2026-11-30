@@ -29,7 +29,7 @@ from pathlib import Path
 
 # Add parent dir to path for _vault import
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _vault import resolve_vault
+from _vault import normalize_state_keys, resolve_vault
 
 VAULT_ROOT = resolve_vault()
 NOTES_DIRS = [
@@ -54,7 +54,7 @@ def load_state() -> dict:
     if not STATE_FILE.exists():
         return {}
     try:
-        return json.loads(STATE_FILE.read_text(encoding="utf-8"))
+        return normalize_state_keys(json.loads(STATE_FILE.read_text(encoding="utf-8")))
     except (json.JSONDecodeError, OSError) as e:
         print(f"Warning: Could not load state file: {e}", file=sys.stderr)
         return {}
@@ -98,6 +98,9 @@ def clean_sources() -> tuple[int, int]:
 
     for note_path_str, mtime in state.items():
         note_path = Path(note_path_str)
+        # State keys are vault-relative; older ones may still be absolute.
+        if not note_path.is_absolute():
+            note_path = VAULT_ROOT / note_path
 
         # Skip if file no longer exists (already deleted or moved)
         if not note_path.exists():

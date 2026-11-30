@@ -29,6 +29,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _hermes_cli import NOT_FOUND_MSG, resolve_hermes
 from _vault import resolve_vault
 
 VAULT_ROOT = resolve_vault()
@@ -227,13 +228,16 @@ def append_log(question: str, log_line: str) -> None:
 
 def call_agent(prompt: str) -> tuple[str | None, str]:
     """Call hermes -z with the given prompt."""
-    cmd = ["hermes", "-z", prompt]
+    hermes_bin = resolve_hermes()
+    if hermes_bin is None:
+        return None, NOT_FOUND_MSG
+    cmd = [hermes_bin, "-z", prompt]
     if MODEL:
         cmd += ["-m", MODEL]
     try:
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT_S)
     except FileNotFoundError:
-        return None, "hermes CLI not found on PATH"
+        return None, f"hermes CLI vanished: {hermes_bin}"
     except subprocess.TimeoutExpired:
         return None, f"timed out after {TIMEOUT_S}s"
     if result.returncode != 0:
