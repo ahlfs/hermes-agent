@@ -60,7 +60,10 @@ Ini adalah fork kustom dari Hermes Agent yang **dimodifikasi dan dikelola oleh A
 
 Ikuti langkah-langkah ini untuk menginstal versi Hermes Agent yang kompatibel dengan LAM-Cyberlab.
 
-> **⚠️ PENGGUNA WINDOWS**: Proyek ini sangat bergantung pada paket Linux (seperti `apt install ffmpeg`) dan skrip Bash. Git Bash atau PowerShell asli **tidak** akan berfungsi untuk pipeline Second Brain. Anda **harus** menginstal dan menggunakan **[WSL2 (Windows Subsystem for Linux)](https://learn.microsoft.com/en-us/windows/wsl/install)** untuk mengikuti langkah-langkah ini.
+> **🪟 PENGGUNA WINDOWS — Windows didukung native, tanpa WSL.**
+> Ikuti **[Windows (native) — Langkah demi Langkah](#-windows-native--langkah-demi-langkah)**: satu perintah PowerShell memasang checkout, core Hermes, venv Second Brain, vault, dan cron job.
+> Langkah **1–9 di bawah adalah jalur bash/Linux.** Di Windows, pakai bagian **Windows (native)** di bawah ini — isinya sama, tanpa bash.
+> Git for Windows tetap wajib, karena pipeline `.sh` terjadwal dijalankan lewat **Git Bash** yang diprovisi installer dan dicatat di `HERMES_GIT_BASH_PATH`. Wizard bash (`setup-secondbrain.sh`) sengaja menolak jalan di sana — itu perilaku yang benar, bukan instalasi rusak.
 
 ### Prasyarat
 
@@ -119,6 +122,20 @@ cd ~/.hermes/hermes-agent
 ./setup-secondbrain.sh
 ```
 
+**Metode 3: Windows (native, PowerShell — tanpa WSL):**
+```powershell
+irm https://raw.githubusercontent.com/ahlfs/hermes-agent/main/install-secondbrain.ps1 | iex
+```
+Hanya butuh Git for Windows. Installer memprovisi core Hermes **dari checkout fork itu sendiri**, jadi tidak perlu unduh upstream terpisah. Wizard-nya PowerShell murni; hanya pipeline `.sh` terjadwal yang berjalan lewat Git Bash.
+
+Untuk memasang di drive lain (misalnya `D:`), atau memilih lokasi vault, `irm | iex` tidak bisa menerima parameter — unduh dulu lalu jalankan:
+```powershell
+New-Item -ItemType Directory -Force -Path D:\Hermes\install | Out-Null
+Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/ahlfs/hermes-agent/main/install-secondbrain.ps1' -OutFile 'D:\Hermes\install\sb.ps1'
+powershell -ExecutionPolicy Bypass -File 'D:\Hermes\install\sb.ps1' -HermesHome 'D:\Hermes' -VaultPath 'D:\Brain\vault'
+```
+Panduan lengkap beserta verifikasinya: **[Windows (native) — Langkah demi Langkah](#-windows-native--langkah-demi-langkah)**.
+
 Skrip `./setup-secondbrain.sh` otomatis menangani seluruh fondasi:
 - Pengecekan & auto-install paket sistem (`ffmpeg`, `tesseract-ocr`, `build-essential`)
 - Pemasangan runtime `Node.js` mandiri (jika belum ada, tanpa perlu root/sudo)
@@ -137,6 +154,151 @@ Skrip `./setup-secondbrain.sh` otomatis menangani seluruh fondasi:
 > git fetch origin && git checkout -B main origin/main
 > ./setup-secondbrain.sh
 > ```
+
+---
+
+### 🪟 Windows (native) — Langkah demi Langkah
+
+> Tanpa WSL. Tanpa bash untuk setup. Satu perintah PowerShell memasang checkout, core Hermes, venv Second Brain, template memori, vault, dan tiga cron job.
+
+**Kebutuhan**
+
+| Item | Wajib? | Catatan |
+|---|---|---|
+| Windows 10/11, 64-bit | ✅ | PowerShell 5.1 sudah bawaan — tidak perlu instal apa pun untuk itu |
+| [Git for Windows](https://git-scm.com/download/win) | ✅ | Hermes menjalankan pipeline `.sh` terjadwal lewat Git Bash yang dibawanya |
+| Internet | ✅ | Beberapa ratus MB wheel Python (faster-whisper, pypdf, OCR) |
+| Python, curl, FFmpeg, Tesseract | ❌ | Tidak perlu. Python diprovisi installer lewat `uv`; FFmpeg dibawa wheel PyAV; Tesseract hanya untuk OCR gambar |
+
+#### Langkah 1 — Instal Git for Windows (sekali saja)
+
+```powershell
+winget install --id Git.Git
+```
+
+Tutup terminal, buka **PowerShell baru**, lalu pastikan:
+
+```powershell
+git --version
+```
+
+#### Langkah 2 — Instal (lokasi default: `C:\Users\<anda>\AppData\Local\hermes`)
+
+```powershell
+irm https://raw.githubusercontent.com/ahlfs/hermes-agent/main/install-secondbrain.ps1 | iex
+```
+
+Itu saja seluruh prosesnya. Butuh beberapa menit: clone-nya kecil, wheel Python-nya tidak.
+
+#### Langkah 3 — Instal di drive lain (opsional, misalnya `D:`)
+
+`irm | iex` tidak bisa menerima parameter, jadi unduh installer-nya dulu. Folder harus ada sebelum `-OutFile` bisa menulis ke dalamnya:
+
+```powershell
+New-Item -ItemType Directory -Force -Path D:\Hermes\install | Out-Null
+Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/ahlfs/hermes-agent/main/install-secondbrain.ps1' -OutFile 'D:\Hermes\install\sb.ps1'
+```
+
+Pastikan yang terunduh benar-benar script, bukan halaman error — baris pertamanya harus blok komentar PowerShell, bukan `<!DOCTYPE html>`:
+
+```powershell
+Get-Content 'D:\Hermes\install\sb.ps1' -TotalCount 3
+```
+
+Lalu jalankan. `-HermesHome` memindahkan **checkout sekaligus seluruh data**; `-VaultPath` opsional:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File 'D:\Hermes\install\sb.ps1' -HermesHome 'D:\Hermes' -VaultPath 'D:\Brain\vault'
+```
+
+> Gunakan disk NTFS tetap. **Jangan** exFAT/FAT32 dan **jangan** network drive — venv itu ribuan file kecil.
+
+#### Langkah 4 — Apa yang sebenarnya dilakukan installer
+
+Tahap-tahap ini dicetak berurutan. Tidak ada yang butuh input Anda:
+
+1. **Clone atau update** fork ke `<HermesHome>\hermes-agent`. Kalau folder sudah berisi checkout, ia melakukan fast-forward alih-alih clone ulang.
+2. **Provisi core Hermes** kalau `hermes` belum ada di PATH, memakai checkout yang baru dibuat (supaya `hermes update` tetap mengikuti fork ini).
+3. **Membuat venv Second Brain** dengan layout Windows — `Scripts\python.exe`, bukan `bin/python`.
+4. **Memasang `requirements-second-brain.txt`** — faster-whisper, pypdf, OCR. FFmpeg sudah di dalam wheel PyAV.
+5. **Memasang template memori** (`MEMORY.md`, `USER.md`, `SOUL.md`) dan menyuntikkan environment Windows Anda ke `MEMORY.md`.
+6. **Membangun vault** (`01-Audio` … `07-Daily` + `WIKI_SCHEMA.md`) dan menulis `OBSIDIAN_VAULT_DIR` ke `.env` dalam bentuk forward slash.
+7. **Mendaftarkan tiga cron job**: `second-brain-sync` (tiap 12 jam), `skills-sync` (tengah malam), `daily-reflection` (00:05).
+
+Ke mana semuanya mendarat, pada kedua mode:
+
+| Komponen | Default (`C:`) | Dengan `-HermesHome 'D:\Hermes'` |
+|---|---|---|
+| Checkout | `%LOCALAPPDATA%\hermes\hermes-agent` | `D:\Hermes\hermes-agent` |
+| Config, `.env`, `memories\`, `scripts\` | `%LOCALAPPDATA%\hermes` | `D:\Hermes` |
+| Venv Second Brain | `%LOCALAPPDATA%\hermes\venv-second-brain\Scripts\python.exe` | `D:\Hermes\venv-second-brain\Scripts\python.exe` |
+| Launcher di PATH | `%LOCALAPPDATA%\hermes\bin\hermes.exe` | `D:\Hermes\bin\hermes.exe` |
+| Vault | `%USERPROFILE%\obsidian\memo` | `-VaultPath` (default tetap di `C:`) |
+
+#### Langkah 5 — Buka terminal BARU
+
+`HERMES_HOME` dan entri PATH `bin` ditulis pada **scope user**, jadi proses tempat Anda menginstal tidak bisa melihatnya. Tutup PowerShell, buka lagi. Kalau dilewati, semua perintah di bawah akan bilang `hermes` tidak dikenali.
+
+#### Langkah 6 — Verifikasi
+
+```powershell
+hermes --version
+echo $env:HERMES_HOME
+hermes cron list
+```
+
+Harapan: string versi, Hermes home Anda (`D:\Hermes` kalau memakai `-HermesHome`), dan tiga nama job di atas. Kalau ada yang aneh:
+
+```powershell
+hermes doctor
+```
+
+#### Langkah 7 — Pilih model/provider
+
+```powershell
+hermes model
+```
+
+Untuk memakai **LAM Router** yang berjalan di mesin lain dalam jaringan, arahkan Hermes ke endpoint kompatibel OpenAI-nya, misalnya `http://<host-router>:9898/v1`, dengan API key router tersebut.
+
+#### Langkah 8 — Jalankan pipeline sekali secara manual
+
+```powershell
+hermes cron list          # salin job id (misalnya second-brain-sync)
+hermes cron run JOB_ID    # tempel id dari daftar di atas
+```
+
+Ini menguji Whisper, parsing dokumen, dan wiki ingest dari ujung ke ujung. Set model dulu (Langkah 7) — tahap wiki memanggilnya.
+
+#### Langkah 9 — Opsional: backup ke GitHub
+
+Tambahkan ke `<HermesHome>\.env`:
+
+```ini
+GITHUB_USERNAME=username_github_anda
+GITHUB_REPO_SKILLS=hermes-skills
+GITHUB_REPO_SECONDBRAIN=second-brain
+```
+
+Lalu jalankan sync sekali lagi supaya vault terdorong.
+
+#### Catatan khusus Windows
+
+- **Cron hanya berbunyi saat gateway aktif.** Cek dengan `hermes gateway status`. Installer mendaftarkan scheduled task bernama `Hermes_Gateway`.
+- **Cache tetap di `C:`** walaupun `-HermesHome` di `D:` — `uv`, npm, model Whisper, dan Chromium Playwright. Untuk memindahkannya, set **sebelum** Langkah 2/3:
+  ```powershell
+  [Environment]::SetEnvironmentVariable('UV_CACHE_DIR','D:\Hermes\cache\uv','User')
+  [Environment]::SetEnvironmentVariable('HF_HOME','D:\Hermes\cache\hf','User')
+  ```
+- **Jangan uninstall Git for Windows.** Cron job adalah file `.sh` dan butuh Git Bash bawaannya.
+- **Jangan rename atau pindahkan `D:\Hermes`** setelah install — `HERMES_HOME` dan entri PATH menunjuk path persis itu.
+- **Uninstall:** hapus folder instalasi, hapus variabel user `HERMES_HOME`, dan hapus scheduled task `Hermes_Gateway`.
+- **Antivirus menandai `uv.exe`?** Itu false positive yang sudah dikenal — lihat [Troubleshooting](#windows-defender-atau-antivirus-menandai-uvexe-sebagai-malware).
+- **Model kepercayaan:** `irm | iex` mengeksekusi kode remote, persis seperti `curl | bash` di Linux. Kalau ingin membacanya dulu, pakai bentuk unduh-lalu-jalankan dari Langkah 3.
+
+Itulah keseluruhan instalasi Windows. Bagian 3–9 di bawah adalah jalur bash/Linux dan **tidak** diperlukan di sini.
+
+---
 
 ### 3. Inisialisasi Manual (Opsional)
 Jika Anda ingin menjalankan inisialisasi environment Second Brain secara terpisah tanpa wizard all-in-one:
@@ -199,6 +361,21 @@ Untuk memberi agen Anda pengetahuan baru (rekaman rapat, buku, makalah penelitia
 - **Temu Kembali Pengetahuan Agen**: Agen mengonsolidasikan fakta penting ke `MEMORY.md` dan menggunakan keterampilan `wiki-retrieval` untuk secara instan mengingat konsep wiki saat mengobrol.
 - **Pembersihan Otomatis**: Setelah pengetahuan berhasil diubah menjadi halaman Wiki dan dengan aman dicadangkan ke repositori GitHub Anda, **Kaskade Pembersihan Sumber Penuh** agen akan bekerja. Ini akan secara otomatis menghapus file sumber mentah besar (`.mp3`, `.pdf`, dll.) dari folder `01-Audio` dan `02-Documents` Anda untuk menjaga server Anda tetap ringan.
 
+
+---
+
+### Troubleshooting
+
+#### Windows Defender atau antivirus menandai `uv.exe` sebagai malware
+
+Jika antivirus (Bitdefender, Windows Defender, dll.) mengarantina `uv.exe` dari folder `bin` Hermes (`%LOCALAPPDATA%\hermes\bin\uv.exe`, atau `<HermesHome>\bin\uv.exe` bila memakai `-HermesHome`), itu **false positive**. File tersebut adalah `uv` dari Astral — manajer paket Python berbasis Rust yang dibundel Hermes untuk mengelola environment Python-nya. Mesin antivirus berbasis ML sering menandai binary Rust tak bertanda tangan yang mengunduh dan memasang paket.
+
+**Cara memastikan salinan Anda asli:** langkah verifikasi attestation lengkap (GitHub CLI + `gh attestation verify`) ada di [README utama versi Inggris](README.md#windows-defender-or-antivirus-flags-uvexe-as-malware).
+
+**Cara memutihkan Hermes:**
+- **Windows Defender:** jalankan PowerShell sebagai Admin → `Add-MpPreference -ExclusionPath "$env:LOCALAPPDATA\hermes\bin"`
+- **Bitdefender:** tambahkan pengecualian di konsol Bitdefender (Protection > Antivirus > Settings > Manage Exceptions)
+- Putihkan **folder**, bukan hash file — Hermes memperbarui `uv` setiap versi sehingga hash-nya berubah
 
 ---
 

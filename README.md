@@ -61,7 +61,10 @@ This is a custom fork of Hermes Agent **modified and maintained by Ahlfs**, feat
 
 Follow these steps to install the LAM-Cyberlab compatible version of Hermes Agent.
 
-> **🪟 WINDOWS USERS**: Windows is supported **natively — no WSL required.** Use the PowerShell wizard (`install-secondbrain.ps1` or `setup-secondbrain.ps1`): it creates the Second Brain venv in the Windows `Scripts\` layout, installs the memory templates, builds the vault, and registers the cron jobs. The `.sh` pipeline then runs under **Git Bash**, which the official Hermes installer provisions and records in `HERMES_GIT_BASH_PATH`. The bash wizard (`setup-secondbrain.sh`) is POSIX-only and will redirect you to the PowerShell one — that is expected behaviour, not a broken install. Pick WSL2 only if you specifically want the vault on a Linux filesystem.
+> **🪟 WINDOWS USERS — Windows is supported natively, no WSL required.**
+> Follow **[Windows (native) — Step by Step](#-windows-native--step-by-step-windows)**: one PowerShell command installs the checkout, the Hermes core, the Second Brain venv, the vault, and the cron jobs.
+> Steps **1–9 below describe the bash/Linux path.** On Windows, use the **Windows (native)** section further down instead — it covers the same ground without bash.
+> Git for Windows is required either way, because the scheduled `.sh` pipeline runs under **Git Bash**, which the installer provisions and records in `HERMES_GIT_BASH_PATH`. The bash wizard (`setup-secondbrain.sh`) is POSIX-only and refuses to run there by design — that is expected behaviour, not a broken install. Pick WSL2 only if you specifically want the vault on a Linux filesystem.
 
 ### Prerequisites
 
@@ -140,15 +143,18 @@ cd ~/.hermes/hermes-agent
 
 **Method 3: Windows (native, PowerShell — no WSL):**
 ```powershell
-# One-line installer (clones/updates the fork, then runs the wizard)
+# One-line installer (clones/updates the fork, provisions the core if missing, then runs the wizard)
 irm https://raw.githubusercontent.com/ahlfs/hermes-agent/main/install-secondbrain.ps1 | iex
 ```
-Or after cloning manually:
+Requires Git for Windows only. The installer bootstraps the Hermes core **from the fork checkout itself**, so no separate upstream download is needed. The wizard is pure PowerShell; only the scheduled `.sh` pipeline runs through Git Bash.
+
+To install on another drive (e.g. `D:`), or to pick the vault location, `irm | iex` cannot pass parameters — download and run it instead:
 ```powershell
-cd $HOME\.hermes\hermes-agent
-powershell -ExecutionPolicy Bypass -File .\setup-secondbrain.ps1
+New-Item -ItemType Directory -Force -Path D:\Hermes\install | Out-Null
+Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/ahlfs/hermes-agent/main/install-secondbrain.ps1' -OutFile 'D:\Hermes\install\sb.ps1'
+powershell -ExecutionPolicy Bypass -File 'D:\Hermes\install\sb.ps1' -HermesHome 'D:\Hermes' -VaultPath 'D:\Brain\vault'
 ```
-Requires the Hermes core first (`iex (irm https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.ps1)`) and Git for Windows. The wizard itself is pure PowerShell; only the scheduled `.sh` pipeline runs through Git Bash.
+Full walkthrough, expected output, and verification: **[Windows (native) — Step by Step](#-windows-native--step-by-step-windows)**.
 
 The `./setup-secondbrain.sh` script (Linux / macOS / WSL2) automatically provisions all foundations:
 - System package check & auto-installation (`ffmpeg`, `tesseract-ocr`, `build-essential`)
@@ -161,9 +167,9 @@ The `./setup-secondbrain.sh` script (Linux / macOS / WSL2) automatically provisi
 - Setting up automatic Cron jobs (every 12h sync & midnight daily reflection)
 
 The PowerShell wizard (`setup-secondbrain.ps1`) provisions the same Second Brain layer natively, and leaves the core install to the official installer:
-- Isolated venv in the Windows layout (`%USERPROFILE%\.hermes\venv-second-brain\Scripts\python.exe`) + requirements
+- Isolated venv in the Windows layout (`%LOCALAPPDATA%\hermes\venv-second-brain\Scripts\python.exe`, or `<HermesHome>\venv-second-brain\Scripts\python.exe` when `-HermesHome` is used) + requirements
 - Memory templates + Windows environment injection into `MEMORY.md`
-- Obsidian vault structure (`%USERPROFILE%\obsidian\memo`) and `OBSIDIAN_VAULT_DIR` written in forward-slash `C:/...` form so native Python and Git Bash agree
+- Obsidian vault structure (`%USERPROFILE%\obsidian\memo`, overridable with `-VaultPath`) and `OBSIDIAN_VAULT_DIR` written in forward-slash `C:/...` form so native Python and Git Bash agree
 - Import smoke test (`faster_whisper`, `pypdf`, `PIL`) so a broken wheel fails at setup, not at the 12h cron
 - Cron jobs registered through `hermes cron`, executed by the gateway via Git Bash
 
@@ -175,6 +181,151 @@ The PowerShell wizard (`setup-secondbrain.ps1`) provisions the same Second Brain
 > git fetch origin && git checkout -B main origin/main
 > ./setup-secondbrain.sh
 > ```
+
+---
+
+### 🪟 Windows (native) — Step by Step (Windows)
+
+> No WSL. No bash for setup. One PowerShell command installs the checkout, the Hermes core, the Second Brain venv, the memory templates, the vault, and the three cron jobs.
+
+**Requirements**
+
+| Item | Required? | Notes |
+|---|---|---|
+| Windows 10/11, 64-bit | ✅ | PowerShell 5.1 is built in — nothing to install for that |
+| [Git for Windows](https://git-scm.com/download/win) | ✅ | Hermes runs the scheduled `.sh` pipeline through the Git Bash it ships |
+| Internet | ✅ | ~a few hundred MB of Python wheels (faster-whisper, pypdf, OCR) |
+| Python, curl, FFmpeg, Tesseract | ❌ | Not needed. The installer provisions Python via `uv`; PyAV bundles FFmpeg; Tesseract is only for image OCR |
+
+#### Step 1 — Install Git for Windows (once)
+
+```powershell
+winget install --id Git.Git
+```
+
+Close the terminal, open a **new** PowerShell, then confirm:
+
+```powershell
+git --version
+```
+
+#### Step 2 — Install (default location: `C:\Users\<you>\AppData\Local\hermes`)
+
+```powershell
+irm https://raw.githubusercontent.com/ahlfs/hermes-agent/main/install-secondbrain.ps1 | iex
+```
+
+That is the whole install. It takes a few minutes: the clone is small, the Python wheels are not.
+
+#### Step 3 — Install on another drive (optional, e.g. `D:`)
+
+`irm | iex` cannot pass parameters, so download the installer first. The folder must exist before `-OutFile` can write into it:
+
+```powershell
+New-Item -ItemType Directory -Force -Path D:\Hermes\install | Out-Null
+Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/ahlfs/hermes-agent/main/install-secondbrain.ps1' -OutFile 'D:\Hermes\install\sb.ps1'
+```
+
+Check you downloaded the script and not an error page — the first lines must be a PowerShell comment block, not `<!DOCTYPE html>`:
+
+```powershell
+Get-Content 'D:\Hermes\install\sb.ps1' -TotalCount 3
+```
+
+Then run it. `-HermesHome` moves **both** the checkout and all data; `-VaultPath` is optional:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File 'D:\Hermes\install\sb.ps1' -HermesHome 'D:\Hermes' -VaultPath 'D:\Brain\vault'
+```
+
+> Use a fixed NTFS disk. **Not** exFAT/FAT32 and **not** a network drive — a venv is thousands of small files.
+
+#### Step 4 — What the installer actually does
+
+It prints these stages in order. Nothing here needs your input:
+
+1. **Clone or update** the fork into `<HermesHome>\hermes-agent`. If the folder already contains a checkout, it fast-forwards instead of cloning again.
+2. **Provision the Hermes core** if `hermes` is not on your PATH yet, using the checkout it just created (so `hermes update` keeps following this fork).
+3. **Create the Second Brain venv** in the Windows layout — `Scripts\python.exe`, not `bin/python`.
+4. **Install `requirements-second-brain.txt`** — faster-whisper, pypdf, OCR. FFmpeg comes inside PyAV's wheel.
+5. **Install memory templates** (`MEMORY.md`, `USER.md`, `SOUL.md`) and inject your detected Windows environment into `MEMORY.md`.
+6. **Build the vault** (`01-Audio` … `07-Daily` + `WIKI_SCHEMA.md`) and write `OBSIDIAN_VAULT_DIR` into `.env` in forward-slash form.
+7. **Register three cron jobs**: `second-brain-sync` (every 12h), `skills-sync` (midnight), `daily-reflection` (00:05).
+
+Where things land, in both modes:
+
+| Component | Default (`C:`) | With `-HermesHome 'D:\Hermes'` |
+|---|---|---|
+| Checkout | `%LOCALAPPDATA%\hermes\hermes-agent` | `D:\Hermes\hermes-agent` |
+| Config, `.env`, `memories\`, `scripts\` | `%LOCALAPPDATA%\hermes` | `D:\Hermes` |
+| Second Brain venv | `%LOCALAPPDATA%\hermes\venv-second-brain\Scripts\python.exe` | `D:\Hermes\venv-second-brain\Scripts\python.exe` |
+| Launcher on PATH | `%LOCALAPPDATA%\hermes\bin\hermes.exe` | `D:\Hermes\bin\hermes.exe` |
+| Vault | `%USERPROFILE%\obsidian\memo` | `-VaultPath` (default is still on `C:`) |
+
+#### Step 5 — Open a NEW terminal
+
+`HERMES_HOME` and the `bin` PATH entry are written at **user scope**, so the process you installed from cannot see them. Close PowerShell, open it again. Skip this and every command below reports `hermes` is not recognized.
+
+#### Step 6 — Verify
+
+```powershell
+hermes --version
+echo $env:HERMES_HOME
+hermes cron list
+```
+
+Expected: a version string, your Hermes home (`D:\Hermes` if you used `-HermesHome`), and the three job names above. If anything looks off:
+
+```powershell
+hermes doctor
+```
+
+#### Step 7 — Choose your model/provider
+
+```powershell
+hermes model
+```
+
+To use a **LAM Router** running elsewhere on your network, point Hermes at its OpenAI-compatible endpoint, e.g. `http://<router-host>:9898/v1`, with that router's API key.
+
+#### Step 8 — Run the pipeline once, manually
+
+```powershell
+hermes cron list          # copy a job id (e.g. second-brain-sync)
+hermes cron run JOB_ID    # paste the id from the list above
+```
+
+This exercises Whisper, document parsing, and wiki ingest end to end. Set the model first (Step 7) — the wiki stage calls it.
+
+#### Step 9 — Optional: GitHub backup
+
+Add to `<HermesHome>\.env`:
+
+```ini
+GITHUB_USERNAME=your_github_username
+GITHUB_REPO_SKILLS=hermes-skills
+GITHUB_REPO_SECONDBRAIN=second-brain
+```
+
+Then run the sync once more so the vault is pushed.
+
+#### Windows notes
+
+- **Cron fires only while the gateway is running.** Check with `hermes gateway status`. The installer registers a scheduled task named `Hermes_Gateway`.
+- **Caches stay on `C:`** even with `-HermesHome` on `D:` — `uv`, npm, the Whisper model, and Playwright's Chromium. To move them, set these **before** Step 2/3:
+  ```powershell
+  [Environment]::SetEnvironmentVariable('UV_CACHE_DIR','D:\Hermes\cache\uv','User')
+  [Environment]::SetEnvironmentVariable('HF_HOME','D:\Hermes\cache\hf','User')
+  ```
+- **Never uninstall Git for Windows.** The cron jobs are `.sh` files and need the bundled Git Bash.
+- **Don't rename or move `D:\Hermes`** after install — `HERMES_HOME` and the PATH entry point at that exact path.
+- **Uninstall:** delete the install folder, remove the `HERMES_HOME` user variable, and delete the `Hermes_Gateway` scheduled task.
+- **Antivirus flags `uv.exe`?** That's a known false positive — see [Troubleshooting](#windows-defender-or-antivirus-flags-uvexe-as-malware).
+- **Trust model:** `irm | iex` executes remote code, exactly like `curl | bash` on Linux. If you want to read it first, use the download-then-run form from Step 3.
+
+That is the complete Windows install. Sections 3–9 below are the bash/Linux path and are **not** needed here.
+
+---
 
 ### 3. Manual Component Setup (Optional)
 If you prefer running individual setup steps separately:

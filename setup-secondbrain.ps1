@@ -8,12 +8,13 @@
     What it does:
       1. Locates the Hermes CLI (PATH, %LOCALAPPDATA%\hermes\bin, venv\Scripts).
       2. Creates the isolated Second Brain venv with the Windows layout
-         (%USERPROFILE%\.hermes\venv-second-brain\Scripts\python.exe).
+         (<HermesHome>\venv-second-brain\Scripts\python.exe, where
+         <HermesHome> defaults to %LOCALAPPDATA%\hermes).
       3. Installs requirements-second-brain.txt (faster-whisper, pypdf, OCR).
       4. Installs MEMORY.md / USER.md / SOUL.md templates and injects the
          detected Windows environment into MEMORY.md.
       5. Builds the Obsidian vault structure and writes OBSIDIAN_VAULT_DIR to
-         %USERPROFILE%\.hermes\.env (forward slashes: C:/Users/...).
+         <HermesHome>\.env (forward slashes: C:/Users/...).
       6. Registers the three cron jobs through `hermes cron`. The .sh pipeline
          runs under Git Bash, which the official Hermes installer provisions.
 
