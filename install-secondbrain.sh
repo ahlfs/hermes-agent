@@ -3,7 +3,12 @@
 # Hermes Agent — Second Brain Edition (One-Line Web Installer)
 # ============================================================================
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/ahlfs/hermes-agent/main/install-secondbrain.sh | bash
+#   Linux / macOS / WSL:
+#     curl -fsSL https://raw.githubusercontent.com/ahlfs/hermes-agent/main/install-secondbrain.sh | bash
+#   Windows (PowerShell, no WSL):
+#     irm https://raw.githubusercontent.com/ahlfs/hermes-agent/main/install-secondbrain.ps1 | iex
+#   Windows on another drive:
+#     powershell -ExecutionPolicy Bypass -File .\install-secondbrain.ps1 -HermesHome 'D:\Hermes'
 # ============================================================================
 
 set -e
@@ -14,6 +19,11 @@ YELLOW='\033[1;33m'
 RED='\033[0;31m'
 NC='\033[0m'
 
+# POSIX data dir. On Linux/macOS/WSL this is byte-identical to
+# sb_platform.sh's sb_hermes_home(); the Windows branch of that helper
+# (%LOCALAPPDATA%\hermes) is unreachable here on purpose -- the MINGW/MSYS
+# guard below refuses to run before anything is cloned, so there is no second
+# resolution order to drift out of sync with the PowerShell installer.
 TARGET_DIR="${HERMES_HOME:-$HOME/.hermes}/hermes-agent"
 REPO_URL="https://github.com/ahlfs/hermes-agent.git"
 
@@ -23,16 +33,24 @@ echo -e "${CYAN}║     🧠 Hermes Agent — Second Brain Edition Quick Setup  
 echo -e "${CYAN}╚═════════════════════════════════════════════════════════════════╝${NC}"
 echo ""
 
-# Windows has a native installer; Git Bash would work but PowerShell is the
-# supported path there (and the only one that can provision Git Bash itself).
+# Windows: refuse before cloning, not halfway through. The bash wizard runs
+# setup-hermes.sh (POSIX-only), so continuing here leaves a half-installed
+# checkout and no venv -- the exact state that makes people conclude Windows
+# needs WSL. PowerShell is the supported path and the only one that can
+# provision Git Bash itself.
 case "$(uname -s 2>/dev/null || echo unknown)" in
     MINGW*|MSYS*|CYGWIN*)
-        echo -e "${YELLOW}→${NC} Terdeteksi Windows. Gunakan installer native PowerShell:"
+        echo -e "${YELLOW}✗${NC} Skrip ini untuk Linux/macOS/WSL — Windows punya installer sendiri."
         echo ""
-        echo "    irm https://raw.githubusercontent.com/ahlfs/hermes-agent/main/install-secondbrain.ps1 | iex"
+        echo "   Jalankan di PowerShell (tidak perlu WSL):"
         echo ""
-        echo "   (Skrip bash ini tetap bisa dipakai di Git Bash — lanjut dalam 3 detik, Ctrl+C untuk batal.)"
-        sleep 3
+        echo "     irm https://raw.githubusercontent.com/ahlfs/hermes-agent/main/install-secondbrain.ps1 | iex"
+        echo ""
+        echo "   Mau data & kode di drive lain (mis. D:)? Unduh dulu, lalu:"
+        echo ""
+        echo "     powershell -ExecutionPolicy Bypass -File .\\install-secondbrain.ps1 -HermesHome 'D:\\Hermes'"
+        echo ""
+        exit 1
         ;;
 esac
 

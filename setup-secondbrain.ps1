@@ -202,8 +202,11 @@ if ($env:HERMES_HOME -and ((ConvertTo-FullPath $env:HERMES_HOME) -ne $hermesHome
 $hermes = Resolve-HermesCli
 if (-not $hermes) {
     Write-Fail 'hermes CLI not found.'
-    Write-Fail 'Install the Hermes core first, then re-run this wizard:'
-    Write-Host '    iex (irm https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.ps1)' -ForegroundColor Yellow
+    Write-Fail 'Install the Hermes core first, then re-run this wizard.'
+    Write-Note 'Use the installer from THIS fork - the upstream one clones a checkout without scripts/second-brain:'
+    Write-Host "    powershell -ExecutionPolicy Bypass -File `"$RepoPath\scripts\install.ps1`" -HermesHome `"$hermesHome`" -InstallDir `"$RepoPath`"" -ForegroundColor Yellow
+    Write-Host '  Or run the one-shot installer, which bootstraps the core for you:' -ForegroundColor Yellow
+    Write-Host '    irm https://raw.githubusercontent.com/ahlfs/hermes-agent/main/install-secondbrain.ps1 | iex' -ForegroundColor Yellow
     exit 1
 }
 Write-Ok "Hermes CLI: $hermes"

@@ -4,8 +4,9 @@
 
 .DESCRIPTION
     Clones (or fast-forwards) the Second Brain fork into
-    %USERPROFILE%\.hermes\hermes-agent and runs setup-secondbrain.ps1.
-    No WSL, no bash required for the install itself.
+    $env:HERMES_HOME\hermes-agent (default %LOCALAPPDATA%\hermes\hermes-agent),
+    bootstraps the core Hermes install from that same checkout when `hermes` is
+    not present yet, then runs setup-secondbrain.ps1. No WSL, no bash.
 
 .PARAMETER VaultPath
     Vault directory passed through to the wizard.
@@ -95,19 +96,71 @@ if (Test-Path -LiteralPath (Join-Path $target '.git')) {
 }
 Write-Ok "Repository ready: $target"
 
+# ── Core bootstrap ────────────────────────────────────────────────────────
+# Installing the core from THIS checkout is not a convenience: scripts/install.ps1
+# clones NousResearch upstream whenever its $InstallDir is empty, which would put
+# a checkout in place that has no scripts/second-brain and no setup-secondbrain.ps1.
+# Pointing both -InstallDir and -HermesHome at what we just cloned keeps the fork
+# as the working tree, so `hermes update` keeps following the Second Brain branch.
+function Resolve-HermesCli {
+    $cmd = Get-Command hermes -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    $candidates = @(
+        (Join-Path $HermesHome 'bin\hermes.exe'),
+        (Join-Path $HermesHome 'bin\hermes'),
+        (Join-Path $target 'venv\Scripts\hermes.exe'),
+        (Join-Path $target '.venv\Scripts\hermes.exe')
+    )
+    foreach ($c in $candidates) {
+        if ($c -and (Test-Path -LiteralPath $c -PathType Leaf)) { return $c }
+    }
+    return $null
+}
+
+if (-not (Resolve-HermesCli)) {
+    $coreInstaller = Join-Path (Join-Path $target 'scripts') 'install.ps1'
+    if (-not (Test-Path -LiteralPath $coreInstaller)) {
+        Write-Fail "Core installer missing from the checkout: $coreInstaller"
+        exit 1
+    }
+    Write-Note 'Hermes core is not installed yet - provisioning it from this checkout'
+    $hostExe = (Get-Process -Id $PID).Path
+    # -ExecutionPolicy exists on Windows PowerShell only; pwsh rejects it on
+    # POSIX, so build the argv instead of hardcoding both flags.
+    $coreArgs = @('-NoProfile', '-File', $coreInstaller, '-HermesHome', $HermesHome, '-InstallDir', $target, '-NonInteractive')
+    if ((Split-Path -Leaf $hostExe) -match '^powershell') {
+        $coreArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass') + $coreArgs[1..($coreArgs.Count - 1)]
+    }
+    & $hostExe @coreArgs
+    if ($LASTEXITCODE -ne 0) {
+        Write-Fail "Core install failed (exit $LASTEXITCODE)"
+        exit $LASTEXITCODE
+    }
+    Write-Ok 'Hermes core installed'
+}
+
 $setup = Join-Path $target 'setup-secondbrain.ps1'
 if (-not (Test-Path -LiteralPath $setup)) {
     Write-Fail "setup-secondbrain.ps1 missing in $target"
     exit 1
 }
 
-$setupArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $setup, '-RepoPath', $target, '-HermesHome', $HermesHome)
+$setupArgs = @('-NoProfile', '-File', $setup, '-RepoPath', $target, '-HermesHome', $HermesHome)
 if ($VaultPath) { $setupArgs += @('-VaultPath', $VaultPath) }
 if ($SkipVenv) { $setupArgs += '-SkipVenv' }
 if ($SkipCron) { $setupArgs += '-SkipCron' }
 
+# Same host that is running this script, not a hardcoded powershell.exe: the
+# installer is routinely launched from pwsh 7, and Windows ARM64 images can ship
+# without Windows PowerShell at all.
+$wizardHost = (Get-Process -Id $PID).Path
+$wizardArgs = $setupArgs
+if ((Split-Path -Leaf $wizardHost) -match '^powershell') {
+    $wizardArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass') + $setupArgs[1..($setupArgs.Count - 1)]
+}
+
 Write-Note 'Running the setup wizard...'
-& powershell.exe @setupArgs
+& $wizardHost @wizardArgs
 $code = $LASTEXITCODE
 if ($null -eq $code) { $code = 0 }
 if ($code -ne 0) {
