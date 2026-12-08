@@ -334,3 +334,129 @@ def test_ps1_installer_propagates_git_failure(tmp_path):
     assert result.returncode != 0, out
     assert "WIZARD-RAN" not in result.stdout
     assert "exit code 3" in out
+
+
+# ── Moving the vault after the first install ─────────────────────────────────
+def _run_wizard(tmp_path: Path, hermes_home: Path, *extra: str):
+    """Run the real wizard, with the venv and cron steps skipped."""
+    assert PWSH is not None  # guarded by the callers' skipif
+    (tmp_path / "home").mkdir(exist_ok=True)
+    # The wizard refuses to run without a Hermes core; a shim is enough to reach
+    # the vault/env stages, which is all these tests are about.
+    bin_dir = tmp_path / "wizbin"
+    _write_exe(bin_dir / "hermes", "#!/bin/sh\nexit 0\n")
+    # -SkipVenv reuses an existing venv instead of building one, but it still
+    # verifies the interpreter is there.
+    _write_exe(
+        hermes_home / "venv-second-brain" / "Scripts" / "python.exe",
+        "#!/bin/sh\nexit 0\n",
+    )
+    env = {
+        "HOME": str(tmp_path / "home"),
+        "PATH": f"{bin_dir}:/usr/bin:/bin",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        # Unlocks the wizard's own platform guard; nothing else is faked.
+        "OS": "Windows_NT",
+        "POWERSHELL_TELEMETRY_OPTOUT": "1",
+    }
+    return subprocess.run(
+        [
+            PWSH, "-NoProfile", "-File", str(REPO_ROOT / "setup-secondbrain.ps1"),
+            "-RepoPath", str(REPO_ROOT),
+            "-HermesHome", str(hermes_home),
+            "-SkipVenv", "-SkipCron", *extra,
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env=env,
+        cwd=str(tmp_path),
+        timeout=180,
+    )
+
+
+@pytest.mark.skipif(PWSH is None, reason="pwsh is required to run the PowerShell wizard")
+def test_wizard_moves_the_vault_when_vaultpath_overrides_a_stored_path(tmp_path):
+    """An explicit -VaultPath must win over a value already stored in .env.
+
+    OBSIDIAN_VAULT_DIR is written once and the wizard used to keep whatever it
+    found there, so ``-VaultPath D:\\Brain\\vault`` on an install whose vault sat
+    on C: printed "setup complete", built folders on D:, and left .env pointing at
+    C:. The nightly sync then kept writing to the old drive while the operator
+    believed the vault had moved.
+
+    The stored value here is a non-POSIX form on purpose: that is what a Windows
+    .env holds (``C:/Users/...``), and it is the branch that ignored the flag.
+    A real Windows absolute path cannot be used off-Windows -- Join-Path rejects
+    the unknown drive -- so a relative one stands in for any non-POSIX value.
+    """
+    home = tmp_path / "D Hermes"
+    home.mkdir(parents=True)
+    env_file = home / ".env"
+    env_file.write_text("OBSIDIAN_VAULT_DIR=vault-stored\n", encoding="utf-8")
+    # Notes already in the old vault: they must be counted and reported, never moved.
+    old_vault = tmp_path / "vault-stored"
+    old_vault.mkdir()
+    (old_vault / "note.md").write_text("# keep me\n", encoding="utf-8")
+
+    target = tmp_path / "vault-d"
+    result = _run_wizard(tmp_path, home, "-VaultPath", str(target))
+    out = result.stdout + result.stderr
+    assert result.returncode == 0, out
+
+    written = env_file.read_text(encoding="utf-8")
+    assert f"OBSIDIAN_VAULT_DIR={target}" in written, written
+    # Recoverable, and the old vault is left where it is, holding its notes.
+    assert "vault-stored" in (home / ".env.backup").read_text(encoding="utf-8")
+    assert (old_vault / "note.md").is_file()
+    assert "nothing was moved" in out, out
+
+
+@pytest.mark.skipif(PWSH is None, reason="pwsh is required to run the PowerShell wizard")
+def test_wizard_leaves_env_alone_when_the_vault_did_not_change(tmp_path):
+    """Passing the same -VaultPath twice must be a no-op, not a rewrite.
+
+    Re-running the wizard is routine (new cron jobs, reinstalled venv). Rewriting
+    .env and dropping a .env.backup every time would churn the file and make a
+    real change indistinguishable from noise.
+    """
+    home = tmp_path / "D Hermes"
+    chosen = tmp_path / "vault-fixed"
+
+    assert _run_wizard(tmp_path, home, "-VaultPath", str(chosen)).returncode == 0
+    first_text = (home / ".env").read_text(encoding="utf-8")
+
+    second = _run_wizard(tmp_path, home, "-VaultPath", str(chosen))
+    assert second.returncode == 0, second.stdout + second.stderr
+    assert (home / ".env").read_text(encoding="utf-8") == first_text
+    assert not (home / ".env.backup").exists(), "nothing changed, so nothing to back up"
+
+
+@pytest.mark.windows_only
+@pytest.mark.skipif(PWSH is None, reason="pwsh is required to run the PowerShell wizard")
+def test_wizard_keeps_the_stored_vault_when_vaultpath_is_omitted(tmp_path):
+    """Omitting -VaultPath must not reset a vault configured on another drive.
+
+    Re-running the wizard to register cron jobs is routine. It must honour the
+    stored OBSIDIAN_VAULT_DIR instead of pulling the vault back to
+    %USERPROFILE%\\obsidian\\memo.
+
+    Windows-only: on POSIX the stored value is a POSIX path, which the wizard
+    deliberately rewrites, so the keep-branch is only reachable with a real
+    Windows path.
+    """
+    home = tmp_path / "D Hermes"
+    chosen = tmp_path / "vault-stored"
+
+    first = _run_wizard(tmp_path, home, "-VaultPath", str(chosen))
+    assert first.returncode == 0, first.stdout + first.stderr
+    stored = chosen.as_posix()
+    assert f"OBSIDIAN_VAULT_DIR={stored}" in (home / ".env").read_text(encoding="utf-8")
+
+    second = _run_wizard(tmp_path, home)
+    assert second.returncode == 0, second.stdout + second.stderr
+    written = (home / ".env").read_text(encoding="utf-8")
+    assert f"OBSIDIAN_VAULT_DIR={stored}" in written, written
+    assert not (home / ".env.backup").exists(), "no rewrite means no backup"
+    assert (chosen / "04-Wiki").is_dir()

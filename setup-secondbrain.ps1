@@ -19,7 +19,10 @@
          runs under Git Bash, which the official Hermes installer provisions.
 
 .PARAMETER VaultPath
-    Vault directory. Default: %USERPROFILE%\obsidian\memo
+    Vault directory. Default: %USERPROFILE%\obsidian\memo, or the value already
+    stored as OBSIDIAN_VAULT_DIR in <HermesHome>\.env. Pass -VaultPath again with
+    a different directory to move the vault: it overrides the stored value, the
+    old vault is left untouched, and .env is backed up to .env.backup.
 
 .PARAMETER SkipVenv
     Reuse the existing venv without reinstalling requirements.
@@ -500,15 +503,43 @@ for ($i = 0; $i -lt $envLines.Count; $i++) {
 if ($existingIndex -ge 0) {
     $current = ($envLines[$existingIndex] -replace '^\s*OBSIDIAN_VAULT_DIR\s*=\s*', '').Trim('"', "'")
     $looksPosix = $current.StartsWith('/')
-    if ($looksPosix) {
-        # A vault path copied from a Linux VPS (/root/obsidian/memo) silently
-        # resolves to C:\root\... on Windows. Rewrite it, keeping a backup.
+    # Compare in one normalized form: "D:\Brain\vault" and "D:/Brain/vault/" are
+    # the same vault, while a genuinely different -VaultPath must win. It used to
+    # be read only when .env had no value yet, so re-running the wizard to move
+    # the vault to another drive silently did nothing and reported success.
+    $currentNorm = ($current -replace '\\', '/').TrimEnd('/')
+    # Rewrite only when the target really differs: an explicit -VaultPath wins,
+    # and a POSIX value (copied from a Linux VPS) is fixed only when no explicit
+    # target was given. Identical values are left alone, so re-running the wizard
+    # is a no-op instead of churning .env and .env.backup on every run.
+    if ($VaultPath -ne '') {
+        $needsRewrite = ($currentNorm -ne $vault)
+    } else {
+        $needsRewrite = $looksPosix
+    }
+    if ($needsRewrite) {
+        # POSIX path: copied from a Linux VPS (/root/obsidian/memo) it silently
+        # resolves under the current drive. Explicit -VaultPath: the operator
+        # asked for a different location. Both rewrite, keeping a backup.
         Copy-Item -LiteralPath $envFile -Destination "$envFile.backup" -Force
         $envLines[$existingIndex] = "OBSIDIAN_VAULT_DIR=$vault"
         $envText = ($envLines -join [Environment]::NewLine) + [Environment]::NewLine
         Write-TextFile -Path $envFile -Content $envText
-        Write-Warn "OBSIDIAN_VAULT_DIR pointed at a POSIX path ($current)."
+        if ($looksPosix) {
+            Write-Warn "OBSIDIAN_VAULT_DIR pointed at a POSIX path ($current)."
+        } else {
+            Write-Warn "OBSIDIAN_VAULT_DIR was $current; -VaultPath overrides it."
+        }
         Write-Warn "Rewrote it to $vault (backup: $envFile.backup)"
+        # Moving notes is the operator's call, not a setup script's: point at the
+        # old vault and leave its contents where they are.
+        if ($currentNorm -ne $vault -and (Test-Path -LiteralPath $currentNorm)) {
+            $oldFiles = @(Get-ChildItem -LiteralPath $currentNorm -Recurse -File -Force -ErrorAction SilentlyContinue)
+            if ($oldFiles.Count -gt 0) {
+                Write-Warn "The previous vault still holds $($oldFiles.Count) file(s) -- nothing was moved from:"
+                Write-Warn "  $currentNorm"
+            }
+        }
     } else {
         $vault = $current -replace '\\', '/'
         Write-Note "Existing OBSIDIAN_VAULT_DIR kept: $vault"

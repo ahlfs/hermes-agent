@@ -282,6 +282,18 @@ GITHUB_REPO_SECONDBRAIN=second-brain
 
 Lalu jalankan sync sekali lagi supaya vault terdorong.
 
+#### Memindahkan vault setelah terpasang
+
+`OBSIDIAN_VAULT_DIR` ditulis sekali ke `<HermesHome>\.env`, dan setiap tahap pipeline membacanya dari sana saat dijalankan. Untuk memindahkan vault ke drive lain setelahnya, jalankan ulang wizard dengan path baru:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File 'D:\Hermes\install\sb.ps1' -HermesHome 'D:\Hermes' -VaultPath 'E:\Brain\vault'
+```
+
+Wizard menimpa nilai tersimpan, menuliskannya dalam bentuk forward slash, dan menyimpan file sebelumnya sebagai `.env.backup`. Catatan Anda **tidak** dipindahkan: vault lama tetap di tempatnya, dan output memberi tahu berapa file yang masih tertinggal di sana. Salin sendiri sebelum sync berikutnya kalau ingin isinya ikut pindah. Menjalankan ulang dengan path yang sama tidak mengubah apa pun — tanpa rewrite, tanpa backup.
+
+Mengedit `<HermesHome>\.env` secara manual juga bisa, karena script membacanya ulang setiap kali jalan. Pakai forward slash (`E:/Brain/vault`), bukan backslash: tahap bash dan Python native Windows sama-sama membuka bentuk itu.
+
 #### Catatan khusus Windows
 
 - **Cron hanya berbunyi saat gateway aktif.** Cek dengan `hermes gateway status`. Installer mendaftarkan scheduled task bernama `Hermes_Gateway`.

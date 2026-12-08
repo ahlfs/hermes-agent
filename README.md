@@ -309,6 +309,18 @@ GITHUB_REPO_SECONDBRAIN=second-brain
 
 Then run the sync once more so the vault is pushed.
 
+#### Moving the vault later
+
+`OBSIDIAN_VAULT_DIR` is written to `<HermesHome>\.env` once, and every pipeline stage reads it from there at run time. To put the vault on another drive afterwards, re-run the wizard with the new path:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File 'D:\Hermes\install\sb.ps1' -HermesHome 'D:\Hermes' -VaultPath 'E:\Brain\vault'
+```
+
+The wizard overrides the stored value, writes it in forward-slash form, and keeps the previous file as `.env.backup`. It does **not** move your notes: the old vault stays where it is, and the output tells you how many files are still sitting there. Copy them across before the next sync if you want them in the new place. Re-running with the same path changes nothing — no rewrite, no backup.
+
+Editing `<HermesHome>\.env` by hand works too, because the scripts re-read it on every run. Keep forward slashes (`E:/Brain/vault`) rather than backslashes: the bash stages and native Windows Python both open that form.
+
 #### Windows notes
 
 - **Cron fires only while the gateway is running.** Check with `hermes gateway status`. The installer registers a scheduled task named `Hermes_Gateway`.
