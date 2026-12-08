@@ -143,19 +143,47 @@ function ConvertTo-FullPath {
     }
 }
 
+function Invoke-NativeResult {
+    param(
+        [Parameter(Mandatory = $true)][string]$File,
+        [string[]]$Arguments = @(),
+        [switch]$AllowFail,
+        [switch]$Capture
+    )
+    # Native commands write routine success chatter to stderr ("Already on
+    # 'main'", pip/uv progress, wheel build logs). Windows PowerShell 5.1 turns
+    # every stderr line from a native command into an error record, and this
+    # script runs with $ErrorActionPreference = 'Stop', so a command that had
+    # already succeeded aborted the wizard. Judge by $LASTEXITCODE only.
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $collected = @()
+    try {
+        if ($Capture) {
+            $collected = @(& $File @Arguments 2>&1 | ForEach-Object { "$_" })
+        } else {
+            # Out-Host keeps the child's output on screen; without it the output
+            # becomes this function's return value and vanishes.
+            & $File @Arguments | Out-Host
+        }
+        $code = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $previous
+    }
+    if ($null -eq $code) { $code = 0 }
+    if ($code -ne 0 -and -not $AllowFail) {
+        throw "Command failed with exit code $code : $File $($Arguments -join ' ')"
+    }
+    return [pscustomobject]@{ ExitCode = [int]$code; Output = $collected }
+}
+
 function Invoke-Native {
     param(
         [Parameter(Mandatory = $true)][string]$File,
         [string[]]$Arguments = @(),
         [switch]$AllowFail
     )
-    & $File @Arguments
-    $code = $LASTEXITCODE
-    if ($null -eq $code) { $code = 0 }
-    if ($code -ne 0 -and -not $AllowFail) {
-        throw "Command failed with exit code $code : $File $($Arguments -join ' ')"
-    }
-    return $code
+    return (Invoke-NativeResult -File $File -Arguments $Arguments -AllowFail:$AllowFail).ExitCode
 }
 
 # ── Banner ────────────────────────────────────────────────────────────────
@@ -289,8 +317,9 @@ if ($SkipVenv) {
 
 # Import smoke test: catches a broken wheel/Avx mismatch now instead of at 12h cron.
 Write-Note 'Verifying imports (faster_whisper, pypdf, PIL)...'
-$probe = & $venvPython -c "import faster_whisper, pypdf, PIL; print('IMPORTS_OK')" 2>&1
-if ($LASTEXITCODE -ne 0 -or ($probe -notcontains 'IMPORTS_OK' -and "$probe" -notmatch 'IMPORTS_OK')) {
+$probeResult = Invoke-NativeResult -File $venvPython -Arguments @('-c', "import faster_whisper, pypdf, PIL; print('IMPORTS_OK')") -Capture -AllowFail
+$probe = (@($probeResult.Output) -join "`n")
+if ($probeResult.ExitCode -ne 0 -or $probe -notmatch 'IMPORTS_OK') {
     Write-Warn 'Import smoke test failed:'
     Write-Host "    $probe" -ForegroundColor DarkYellow
     Write-Note 'Audio transcription / OCR may not work. Re-run without -SkipVenv to reinstall.'
@@ -489,7 +518,7 @@ if ($SkipCron) {
     function Get-CronJobIds {
         param([string]$HermesCli, [string]$JobName)
         $ids = New-Object System.Collections.Generic.List[string]
-        $raw = & $HermesCli cron list 2>$null
+        $raw = (Invoke-NativeResult -File $HermesCli -Arguments @('cron', 'list') -Capture -AllowFail).Output
         $prev = ''
         foreach ($line in @($raw)) {
             $clean = ($line -replace "`e\[[0-9;]*m", '')
@@ -541,7 +570,7 @@ if ($SkipCron) {
     }
 
     # Verify registration instead of trusting the CLI exit codes.
-    $listed = & $hermes cron list 2>$null
+    $listed = (Invoke-NativeResult -File $hermes -Arguments @('cron', 'list') -Capture -AllowFail).Output
     $listedText = (@($listed) -join "`n") -replace "`e\[[0-9;]*m", ''
     $missing = @()
     foreach ($job in $jobs) {

@@ -1,6 +1,12 @@
 """Behaviour tests for the Second Brain one-line installers.
 
-Two rules the bash installer must obey, both learned from a real failure:
+Three rules the installers must obey, each learned from a real failure:
+
+* Native-command stderr is not a failure. git reports routine success there
+  ("Already on 'main'", "Switched to a new branch") and draws clone progress
+  there, and under ``$ErrorActionPreference = 'Stop'`` Windows PowerShell 5.1
+  promotes every such line into a terminating error -- which aborted the
+  PowerShell installer on a command that had already succeeded.
 
 * On Windows it refuses *before* cloning. It used to print a warning, sleep
   three seconds and continue, which cloned the repo and only then hit the
@@ -10,9 +16,13 @@ Two rules the bash installer must obey, both learned from a real failure:
   PowerShell installer and ``sb_platform.sh`` resolve. A path containing spaces
   must survive (``D:\\Hermes Data``, ``/home/john doe``).
 
-The PowerShell files are only parsed here: executing them needs a Windows host,
-and a test that makes the interpreter believe it is on another OS proves
-nothing about the real machine.
+The PowerShell installers are also *executed* here, on Linux, against a scripted
+``git`` that writes success chatter to stderr. Those runs assert host-independent
+flow only -- argv construction, exit-code propagation, and that native stderr is
+never read as a failure -- so ``OS=Windows_NT`` just unlocks the installer's own
+platform guard; it does not simulate Windows behaviour. The Windows PowerShell
+5.1 quirk itself cannot be reproduced off-Windows (``pwsh`` 7 does not promote
+native stderr to an error record), so that arm still needs the real machine.
 """
 
 import os
@@ -135,3 +145,135 @@ def test_powershell_installers_parse(script, tmp_path):
         env={**os.environ, "POWERSHELL_TELEMETRY_OPTOUT": "1"},
     )
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+# ── The PowerShell installer, executed ───────────────────────────────────────
+PS1_INSTALLER = REPO_ROOT / "install-secondbrain.ps1"
+
+# A checkout the installer can finish against: the real wizard needs a Windows
+# venv, so these stand-ins only record that they were reached.
+SKELETON_SETUP = """param(
+    [string]$RepoPath = '',
+    [string]$HermesHome = '',
+    [string]$VaultPath = '',
+    [switch]$SkipVenv,
+    [switch]$SkipCron
+)
+Write-Output 'WIZARD-RAN'
+exit 0
+"""
+
+SKELETON_CORE = """param(
+    [string]$HermesHome = '',
+    [string]$InstallDir = '',
+    [switch]$NonInteractive
+)
+Write-Output 'CORE-RAN'
+exit 0
+"""
+
+# git reports routine success on stderr ("Already on 'main'", "Switched to a new
+# branch"). Windows PowerShell 5.1 turns each of those lines into a terminating
+# error, which aborted the installer after the clone had already succeeded.
+GIT_SHIM = """#!/bin/sh
+echo "$*" >> "$GIT_LOG"
+echo "Already on 'main'" >&2
+for a in "$@"; do last="$a"; done
+case " $* " in
+  *" clone "*)
+    mkdir -p "$last/.git"
+    cp -R "$SKELETON/." "$last/"
+    ;;
+esac
+exit 0
+"""
+
+
+def _skeleton(tmp_path: Path) -> Path:
+    skel = tmp_path / "skeleton"
+    (skel / "scripts").mkdir(parents=True)
+    (skel / "setup-secondbrain.ps1").write_text(SKELETON_SETUP, encoding="utf-8")
+    (skel / "scripts" / "install.ps1").write_text(SKELETON_CORE, encoding="utf-8")
+    return skel
+
+
+def _run_ps1_installer(
+    tmp_path: Path, hermes_home: Path, skel: Path, git_body: str = GIT_SHIM
+):
+    assert PWSH is not None  # guarded by the callers' skipif
+    bin_dir = tmp_path / "psbin"
+    git_log = tmp_path / "git-calls.log"
+    _write_exe(bin_dir / "git", git_body)
+    env = {
+        "HOME": str(tmp_path / "home"),
+        "PATH": f"{bin_dir}:/usr/bin:/bin",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        # The installer's own platform guard reads this; nothing else is faked.
+        "OS": "Windows_NT",
+        "GIT_LOG": str(git_log),
+        "SKELETON": str(skel),
+        "POWERSHELL_TELEMETRY_OPTOUT": "1",
+    }
+    result = subprocess.run(
+        [PWSH, "-NoProfile", "-File", str(PS1_INSTALLER), "-HermesHome", str(hermes_home)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env=env,
+        timeout=180,
+    )
+    return result, git_log
+
+
+@pytest.mark.skipif(PWSH is None, reason="pwsh is required to run the PowerShell installer")
+def test_ps1_installer_finishes_when_git_chatters_on_stderr(tmp_path):
+    """A fresh clone must reach the wizard even though git talks on stderr."""
+    result, git_log = _run_ps1_installer(
+        tmp_path, tmp_path / "D Hermes", _skeleton(tmp_path)
+    )
+    out = result.stdout + result.stderr
+
+    assert result.returncode == 0, out
+    assert "WIZARD-RAN" in result.stdout
+    assert "Already on" in out, "the shim must really emit stderr chatter"
+
+    calls = git_log.read_text(encoding="utf-8")
+    assert "clone" in calls
+    # Branch selection belongs in the clone: the old follow-up checkout was the
+    # call that printed "Already on 'main'" and killed the run.
+    assert "--branch main" in calls
+
+
+@pytest.mark.skipif(PWSH is None, reason="pwsh is required to run the PowerShell installer")
+def test_ps1_installer_updates_an_existing_checkout_that_chatters(tmp_path):
+    """The resume path (fetch + checkout -B) hits the same stderr chatter."""
+    hermes_home = tmp_path / "D Hermes"
+    target = hermes_home / "hermes-agent"
+    (target / ".git").mkdir(parents=True)
+    shutil.copytree(_skeleton(tmp_path), target, dirs_exist_ok=True)
+
+    result, git_log = _run_ps1_installer(tmp_path, hermes_home, tmp_path / "skeleton")
+    out = result.stdout + result.stderr
+
+    assert result.returncode == 0, out
+    assert "WIZARD-RAN" in result.stdout
+
+    calls = git_log.read_text(encoding="utf-8")
+    assert "fetch origin" in calls
+    assert "checkout -B main origin/main" in calls
+
+
+@pytest.mark.skipif(PWSH is None, reason="pwsh is required to run the PowerShell installer")
+def test_ps1_installer_propagates_git_failure(tmp_path):
+    """Relaxing the error preference must not turn a real failure into success."""
+    failing = GIT_SHIM.replace("exit 0", "exit 3")
+
+    result, _ = _run_ps1_installer(
+        tmp_path, tmp_path / "D Hermes", _skeleton(tmp_path), git_body=failing
+    )
+    out = result.stdout + result.stderr
+
+    assert result.returncode != 0, out
+    assert "WIZARD-RAN" not in result.stdout
+    assert "exit code 3" in out

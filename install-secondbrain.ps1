@@ -43,6 +43,50 @@ function Write-Note { param([string]$Text) Write-Host "  -->   $Text" -Foregroun
 function Write-Warn { param([string]$Text) Write-Host "  WARN  $Text" -ForegroundColor Yellow }
 function Write-Fail { param([string]$Text) Write-Host "  FAIL  $Text" -ForegroundColor Red }
 
+# Native commands write routine success chatter to stderr: git says "Already on
+# 'main'", "Switched to a new branch", and draws clone/fetch progress there.
+# Windows PowerShell 5.1 promotes EVERY stderr line from a native command into an
+# error record, and this script runs with $ErrorActionPreference = 'Stop', so a
+# command that had already succeeded aborted the installer with
+# NativeCommandError. Relax the preference while a native command runs and judge
+# success by $LASTEXITCODE alone.
+function Invoke-NativeResult {
+    param(
+        [Parameter(Mandatory = $true)][string]$File,
+        [string[]]$Arguments = @(),
+        [switch]$AllowFail,
+        [switch]$Capture
+    )
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $collected = @()
+    try {
+        if ($Capture) {
+            # 2>&1 keeps stderr out of the host error stream entirely.
+            $collected = @(& $File @Arguments 2>&1 | ForEach-Object { "$_" })
+        } else {
+            # Uncapped: long steps (clone, pip) keep streaming live. Out-Host is
+            # load-bearing: without it the child's stdout becomes this function's
+            # return value and the user sees nothing for the whole install.
+            & $File @Arguments | Out-Host
+        }
+        $code = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $previous
+    }
+    if ($null -eq $code) { $code = 0 }
+    if ($code -ne 0 -and -not $AllowFail) {
+        throw "Command failed with exit code $code : $File $($Arguments -join ' ')"
+    }
+    return [pscustomobject]@{ ExitCode = [int]$code; Output = $collected }
+}
+
+# $git is resolved further down; the body reads it at call time.
+function Invoke-Git {
+    param([string[]]$Arguments = @(), [switch]$AllowFail)
+    return (Invoke-NativeResult -File $git.Source -Arguments $Arguments -AllowFail:$AllowFail).ExitCode
+}
+
 if (-not ($PSVersionTable.PSVersion.Major -ge 5)) {
     Write-Fail 'PowerShell 5.1 or newer is required.'
     exit 1
@@ -83,16 +127,14 @@ Write-Note "Hermes home: $HermesHome"
 
 if (Test-Path -LiteralPath (Join-Path $target '.git')) {
     Write-Note "Existing checkout found - updating $target"
-    & $git.Source -C $target remote set-url origin $repoUrl 2>$null
-    & $git.Source -C $target fetch origin
-    if ($LASTEXITCODE -ne 0) { throw "git fetch failed in $target" }
-    & $git.Source -C $target checkout -B $Branch "origin/$Branch"
-    if ($LASTEXITCODE -ne 0) { throw "git checkout $Branch failed in $target" }
+    Invoke-Git -Arguments @('-C', $target, 'remote', 'set-url', 'origin', $repoUrl) -AllowFail | Out-Null
+    Invoke-Git -Arguments @('-C', $target, 'fetch', 'origin') | Out-Null
+    Invoke-Git -Arguments @('-C', $target, 'checkout', '-B', $Branch, "origin/$Branch") | Out-Null
 } else {
     Write-Note "Cloning $repoUrl -> $target"
-    & $git.Source clone $repoUrl $target
-    if ($LASTEXITCODE -ne 0) { throw "git clone failed" }
-    & $git.Source -C $target checkout $Branch 2>$null
+    # --branch folds in the old follow-up `git checkout $Branch`: that second call
+    # printed "Already on 'main'" to stderr and aborted the run.
+    Invoke-Git -Arguments @('clone', '--branch', $Branch, $repoUrl, $target) | Out-Null
 }
 Write-Ok "Repository ready: $target"
 
@@ -131,10 +173,10 @@ if (-not (Resolve-HermesCli)) {
     if ((Split-Path -Leaf $hostExe) -match '^powershell') {
         $coreArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass') + $coreArgs[1..($coreArgs.Count - 1)]
     }
-    & $hostExe @coreArgs
-    if ($LASTEXITCODE -ne 0) {
-        Write-Fail "Core install failed (exit $LASTEXITCODE)"
-        exit $LASTEXITCODE
+    $coreExit = (Invoke-NativeResult -File $hostExe -Arguments $coreArgs -AllowFail).ExitCode
+    if ($coreExit -ne 0) {
+        Write-Fail "Core install failed (exit $coreExit)"
+        exit $coreExit
     }
     Write-Ok 'Hermes core installed'
 }
@@ -160,9 +202,7 @@ if ((Split-Path -Leaf $wizardHost) -match '^powershell') {
 }
 
 Write-Note 'Running the setup wizard...'
-& $wizardHost @wizardArgs
-$code = $LASTEXITCODE
-if ($null -eq $code) { $code = 0 }
+$code = (Invoke-NativeResult -File $wizardHost -Arguments $wizardArgs -AllowFail).ExitCode
 if ($code -ne 0) {
     Write-Fail "Setup wizard exited with code $code"
     exit $code

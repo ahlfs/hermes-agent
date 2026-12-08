@@ -426,6 +426,25 @@ If attestation says "Verification succeeded" and the last line prints `True`, yo
 
 For more context, see the upstream Astral reports: [astral-sh/uv#13553](https://github.com/astral-sh/uv/issues/13553), [astral-sh/uv#15011](https://github.com/astral-sh/uv/issues/15011), [astral-sh/uv#10079](https://github.com/astral-sh/uv/issues/10079).
 
+#### `git.exe : Already on 'main'` — NativeCommandError and the install stops
+
+Windows PowerShell 5.1 turns **every line a native command writes to stderr** into an error record, and the installer runs under `$ErrorActionPreference = 'Stop'`. git reports routine success on stderr (`Already on 'main'`, `Switched to a new branch`, clone/fetch progress), so a command that had already succeeded could abort the run:
+
+```
+git.exe : Already on 'main'
+At <installer path>:95 char:5
++     & $git.Source -C $target checkout $Branch 2>$null
+    + CategoryInfo          : NotSpecified: (Already on 'main':String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+```
+
+Nothing is actually broken: the checkout on disk is complete and valid. Fixed in the current installer — re-download it and re-run. It resumes from the existing checkout instead of cloning ~750 MB again:
+
+```powershell
+Invoke-WebRequest -Uri https://raw.githubusercontent.com/ahlfs/hermes-agent/main/install-secondbrain.ps1 -OutFile (Join-Path $env:TEMP 'sb.ps1')
+powershell -ExecutionPolicy Bypass -File (Join-Path $env:TEMP 'sb.ps1') -HermesHome 'D:/Hermes'
+```
+
 ---
 
 ## Getting Started
