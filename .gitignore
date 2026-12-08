@@ -268,3 +268,6 @@ scripts/setup-bypass.sh
 # Test-runner caches (regenerated locally, never committed)
 test_durations.json
 .bytecode-fingerprint
+
+# Dashboard build output (web/vite.config.ts writes here)
+hermes_cli/web_dist/
