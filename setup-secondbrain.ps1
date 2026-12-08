@@ -186,6 +186,27 @@ function Invoke-Native {
     return (Invoke-NativeResult -File $File -Arguments $Arguments -AllowFail:$AllowFail).ExitCode
 }
 
+function Sync-ProcessPath {
+    # The core installer runs as a CHILD process. It persists PATH and
+    # HERMES_HOME at User scope, but Windows never re-broadcasts environment
+    # changes into a shell that is already running, so the window that just
+    # finished installing still answers "hermes: not recognized" for every
+    # command printed at the end. Re-read the registry into this process.
+    $machinePath = [System.Environment]::GetEnvironmentVariable('Path', 'Machine')
+    $userPath = [System.Environment]::GetEnvironmentVariable('Path', 'User')
+    $combined = (@($machinePath, $userPath) | Where-Object { $_ }) -join ';'
+    if ($combined) { $env:Path = $combined }
+    if ($script:hermesHome) { $env:HERMES_HOME = $script:hermesHome }
+    # Belt and braces: the launcher dir must be reachable even when the
+    # registry write has not landed or PATH was trimmed by another tool.
+    if ($script:hermesHome) {
+        $bin = Join-Path $script:hermesHome 'bin'
+        if ((Test-Path -LiteralPath (Join-Path $bin 'hermes.exe')) -and ($env:Path -notlike "*$bin*")) {
+            $env:Path = "$bin;$env:Path"
+        }
+    }
+}
+
 # ── Banner ────────────────────────────────────────────────────────────────
 Write-Host ''
 Write-Host '  +-------------------------------------------------------------+' -ForegroundColor Cyan
@@ -584,16 +605,29 @@ if ($SkipCron) {
 }
 
 # ── Done ──────────────────────────────────────────────────────────────────
+Sync-ProcessPath
+
+# Verify the command really resolves before telling the user to type it.
+$hermesCmd = Get-Command hermes -ErrorAction SilentlyContinue
+$sbSync = (Join-Path $sbDir 'sync-second-brain.sh') -replace '\\', '/'
+
 Write-Host ''
 Write-Host '  =============================================================' -ForegroundColor Green
 Write-Host '   Second Brain setup complete - no WSL required.' -ForegroundColor Green
 Write-Host '  =============================================================' -ForegroundColor Green
 Write-Host ''
-Write-Host '  Next steps:' -ForegroundColor Cyan
-Write-Host "    1. hermes doctor                 # verify the install"
-Write-Host "    2. hermes cron list              # confirm the three jobs"
-Write-Host "    3. hermes gateway                # jobs run inside the gateway"
-Write-Host "    4. bash scripts/second-brain/sync-second-brain.sh   # first manual sync"
+Write-Host '  Next steps in THIS window (PATH was refreshed for you):' -ForegroundColor Cyan
+if ($hermesCmd) {
+    Write-Host "    1. hermes doctor                 # verify the install"
+    Write-Host "    2. hermes cron list              # confirm the three jobs"
+    Write-Host "    3. hermes gateway                # jobs run inside the gateway"
+} else {
+    # Never print a command we just proved does not resolve.
+    Write-Warn "The 'hermes' command is not on PATH in this session."
+    Write-Host "    Open a NEW terminal and run: hermes doctor"
+    Write-Host "    Launcher: $(Join-Path $hermesHome 'bin\hermes.exe')"
+}
+Write-Host "    4. bash `"$sbSync`"   # first manual sync"
 Write-Host ''
 Write-Host "  Vault: $vault"
 Write-Host "  Drop audio in 01-Audio/ and documents in 02-Documents/, then sync."

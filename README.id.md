@@ -377,6 +377,35 @@ Jika antivirus (Bitdefender, Windows Defender, dll.) mengarantina `uv.exe` dari 
 - **Bitdefender:** tambahkan pengecualian di konsol Bitdefender (Protection > Antivirus > Settings > Manage Exceptions)
 - Putihkan **folder**, bukan hash file — Hermes memperbarui `uv` setiap versi sehingga hash-nya berubah
 
+#### `hermes` tidak dikenali tepat setelah "Second Brain setup complete"
+
+Instalasi sukses, tetapi jendela yang menjalankannya tidak bisa memanggil perintahnya:
+
+```
+PS D:\Hermes> hermes doctor
+hermes: The term 'hermes' is not recognized as a name of a cmdlet, function,
+script file, or executable program.
+```
+
+PATH dan `HERMES_HOME` ditulis pada **scope user** oleh core installer yang berjalan sebagai **proses anak**. Windows tidak menyiarkan ulang perubahan environment ke shell yang sudah berjalan, jadi jendela induk tetap memakai environment lama. Ada dua jalan keluar, pilih salah satu:
+
+```powershell
+# 1) jendela baru — permanen, membaca nilai dari registry
+#    (tutup jendela ini, buka PowerShell baru)
+
+# 2) hanya untuk jendela ini — tanpa restart
+$env:Path = "$env:HERMES_HOME\bin;$env:Path"
+```
+
+Kalau di jendela **baru** tetap tidak ditemukan, berarti launcher-nya tidak pernah dipasang. Cek path sebenarnya, lalu jalankan langsung:
+
+```powershell
+Test-Path D:\Hermes\bin\hermes.exe
+D:\Hermes\bin\hermes.exe doctor
+```
+
+Wizard sekarang me-refresh PATH prosesnya sendiri sebelum mencetak langkah berikutnya, jadi `hermes doctor` hanya dicetak kalau perintah itu benar-benar bisa dijalankan; kalau tidak, ia menampilkan path launcher-nya. Kalau Anda melihat pesan versi lama, unduh ulang installer-nya.
+
 ---
 
 Silakan laporkan masalah (issues) di GitHub jika Anda menemukan bug.

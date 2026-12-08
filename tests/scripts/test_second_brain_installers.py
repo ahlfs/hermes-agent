@@ -226,6 +226,63 @@ def _run_ps1_installer(
     return result, git_log
 
 
+@pytest.mark.skipif(PWSH is None, reason="pwsh is required to run the PowerShell wizard")
+def test_wizard_refreshes_path_so_the_next_steps_it_prints_actually_run(tmp_path):
+    """The wizard must hand back a shell where its own instructions work.
+
+    The core installer runs as a CHILD process: it persists PATH/HERMES_HOME at
+    User scope, and Windows never re-broadcasts that into a running shell. So the
+    window that just printed "Next steps: hermes doctor" answered
+    "hermes: not recognized". Refreshing from the registry fixes it -- but the
+    refresh must never blank a live PATH when the registry scopes are empty or
+    unreadable (the launcher, and every other tool, would vanish with it).
+    """
+    assert PWSH is not None  # guarded by the skipif above
+    hermes_home = tmp_path / "D Hermes"
+    venv_python = hermes_home / "venv-second-brain" / "Scripts" / "python.exe"
+    venv_python.parent.mkdir(parents=True)
+    _write_exe(venv_python, "#!/bin/sh\nexit 0\n")
+
+    bin_dir = tmp_path / "psbin"
+    # Only on the process PATH, never in a registry scope: if the refresh wiped
+    # $env:Path instead of merging into it, this command disappears and the
+    # wizard prints its "not on PATH" fallback instead of the real steps.
+    _write_exe(bin_dir / "hermes", "#!/bin/sh\nexit 0\n")
+
+    env = {
+        "HOME": str(tmp_path / "home"),
+        "PATH": f"{bin_dir}:/usr/bin:/bin",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        # Unlocks the wizard's own platform guard; nothing else is faked.
+        "OS": "Windows_NT",
+        "POWERSHELL_TELEMETRY_OPTOUT": "1",
+    }
+    result = subprocess.run(
+        [
+            PWSH, "-NoProfile", "-File", str(REPO_ROOT / "setup-secondbrain.ps1"),
+            "-RepoPath", str(REPO_ROOT),
+            "-HermesHome", str(hermes_home),
+            "-VaultPath", str(tmp_path / "vault"),
+            "-SkipVenv", "-SkipCron",
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env=env,
+        timeout=180,
+    )
+    out = result.stdout + result.stderr
+
+    assert result.returncode == 0, out
+    assert "Second Brain setup complete" in result.stdout
+    assert "hermes doctor" in result.stdout, out
+    # An absolute path that exists: the old step 4 was repo-relative, so it only
+    # worked from the checkout directory.
+    sync_script = REPO_ROOT / "scripts" / "second-brain" / "sync-second-brain.sh"
+    assert f'bash "{sync_script}"' in result.stdout, out
+
+
 @pytest.mark.skipif(PWSH is None, reason="pwsh is required to run the PowerShell installer")
 def test_ps1_installer_finishes_when_git_chatters_on_stderr(tmp_path):
     """A fresh clone must reach the wizard even though git talks on stderr."""

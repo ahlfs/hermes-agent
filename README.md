@@ -445,7 +445,38 @@ Invoke-WebRequest -Uri https://raw.githubusercontent.com/ahlfs/hermes-agent/main
 powershell -ExecutionPolicy Bypass -File (Join-Path $env:TEMP 'sb.ps1') -HermesHome 'D:/Hermes'
 ```
 
+#### `hermes: not recognized` right after "Second Brain setup complete"
+
+The install succeeded, but the window that ran it cannot see the command:
+
+```
+PS D:\Hermes> hermes doctor
+hermes: The term 'hermes' is not recognized as a name of a cmdlet, function,
+script file, or executable program.
+```
+
+PATH and `HERMES_HOME` are written at **user scope** by the core installer, which runs as a **child process**. Windows never re-broadcasts environment changes into a shell that is already running, so the parent window keeps its old environment. Two fixes, either one works:
+
+```powershell
+# 1) a new window — permanent, picks up the registry values
+#    (close this one, open a fresh PowerShell)
+
+# 2) this window only — no restart
+$env:Path = "$env:HERMES_HOME\bin;$env:Path"
+```
+
+If it still is not found in a **new** window, the launcher was never staged. Check the real path, then run it directly:
+
+```powershell
+Test-Path D:\Hermes\bin\hermes.exe
+Get-ChildItem 'HKCU:\Environment' -Name Path  # confirm the PATH entry exists
+D:\Hermes\bin\hermes.exe doctor
+```
+
+The wizard now refreshes its own process PATH before printing the next steps, so it only prints `hermes doctor` when that command actually resolves, and falls back to the launcher path otherwise. If you saw the old message, re-download the installer.
+
 ---
+
 
 ## Getting Started
 
