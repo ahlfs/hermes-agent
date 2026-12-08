@@ -651,7 +651,8 @@ Write-Host '  Next steps in THIS window (PATH was refreshed for you):' -Foregrou
 if ($hermesCmd) {
     Write-Host "    1. hermes doctor                 # verify the install"
     Write-Host "    2. hermes cron list              # confirm the three jobs"
-    Write-Host "    3. hermes gateway                # jobs run inside the gateway"
+    Write-Host "    3. hermes gateway install        # start at login so jobs actually fire"
+    Write-Host "       (bare 'hermes gateway' runs in the foreground and dies with this window)"
 } else {
     # Never print a command we just proved does not resolve.
     Write-Warn "The 'hermes' command is not on PATH in this session."

@@ -253,7 +253,19 @@ Harapan: string versi, Hermes home Anda (`D:\Hermes` kalau memakai `-HermesHome`
 hermes doctor
 ```
 
-#### Langkah 7 — Pilih model/provider
+#### Langkah 7 — Nyalakan gateway (cron butuh ini)
+
+Job terjadwal hanya berbunyi saat gateway hidup. Pasang sekali sebagai task login:
+
+```powershell
+hermes gateway install
+```
+
+Jawab **Y** untuk kedua pertanyaan (nyalakan sekarang, nyalakan saat login). Kalau akun Anda butuh elevasi, dia membuka prompt UAC lalu menyelesaikan prosesnya di proses elevated yang **tersembunyi** — tidak ada output di jendela ini, jadi pastikan dengan `hermes gateway status` setelah Anda menyetujui UAC.
+
+Jangan pakai `hermes gateway` polos: itu jalan di foreground dan mati begitu jendela ditutup.
+
+#### Langkah 8 — Pilih model/provider
 
 ```powershell
 hermes model
@@ -261,16 +273,16 @@ hermes model
 
 Untuk memakai **LAM Router** yang berjalan di mesin lain dalam jaringan, arahkan Hermes ke endpoint kompatibel OpenAI-nya, misalnya `http://<host-router>:9898/v1`, dengan API key router tersebut.
 
-#### Langkah 8 — Jalankan pipeline sekali secara manual
+#### Langkah 9 — Jalankan pipeline sekali secara manual
 
 ```powershell
 hermes cron list          # salin job id (misalnya second-brain-sync)
 hermes cron run JOB_ID    # tempel id dari daftar di atas
 ```
 
-Ini menguji Whisper, parsing dokumen, dan wiki ingest dari ujung ke ujung. Set model dulu (Langkah 7) — tahap wiki memanggilnya.
+Ini menguji Whisper, parsing dokumen, dan wiki ingest dari ujung ke ujung. Set model dulu (Langkah 8) — tahap wiki memanggilnya.
 
-#### Langkah 9 — Opsional: backup ke GitHub
+#### Langkah 10 — Opsional: backup ke GitHub
 
 Tambahkan ke `<HermesHome>\.env`:
 
@@ -296,7 +308,7 @@ Mengedit `<HermesHome>\.env` secara manual juga bisa, karena script membacanya u
 
 #### Catatan khusus Windows
 
-- **Cron hanya berbunyi saat gateway aktif.** Cek dengan `hermes gateway status`. Installer mendaftarkan scheduled task bernama `Hermes_Gateway`.
+- **Cron hanya berbunyi saat gateway aktif.** `hermes gateway install` mendaftarkan scheduled task `Hermes_Gateway` dan menyalakannya (lihat Langkah 7); pastikan dengan `hermes gateway status`.
 - **Cache tetap di `C:`** walaupun `-HermesHome` di `D:` — `uv`, npm, model Whisper, dan Chromium Playwright. Untuk memindahkannya, set **sebelum** Langkah 2/3:
   ```powershell
   [Environment]::SetEnvironmentVariable('UV_CACHE_DIR','D:\Hermes\cache\uv','User')

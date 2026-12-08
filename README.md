@@ -280,7 +280,19 @@ Expected: a version string, your Hermes home (`D:\Hermes` if you used `-HermesHo
 hermes doctor
 ```
 
-#### Step 7 — Choose your model/provider
+#### Step 7 — Start the gateway (cron needs it)
+
+Scheduled jobs only fire while the gateway is running. Install it as a logon task once:
+
+```powershell
+hermes gateway install
+```
+
+Answer **Y** to both prompts (start now, start at login). If your account needs elevation it opens a UAC prompt and then finishes in a **hidden** elevated process — you will see no output in this window, so confirm with `hermes gateway status` after approving.
+
+Do **not** use bare `hermes gateway`: that runs in the foreground and stops the moment you close the window.
+
+#### Step 8 — Choose your model/provider
 
 ```powershell
 hermes model
@@ -288,16 +300,16 @@ hermes model
 
 To use a **LAM Router** running elsewhere on your network, point Hermes at its OpenAI-compatible endpoint, e.g. `http://<router-host>:9898/v1`, with that router's API key.
 
-#### Step 8 — Run the pipeline once, manually
+#### Step 9 — Run the pipeline once, manually
 
 ```powershell
 hermes cron list          # copy a job id (e.g. second-brain-sync)
 hermes cron run JOB_ID    # paste the id from the list above
 ```
 
-This exercises Whisper, document parsing, and wiki ingest end to end. Set the model first (Step 7) — the wiki stage calls it.
+This exercises Whisper, document parsing, and wiki ingest end to end. Set the model first (Step 8) — the wiki stage calls it.
 
-#### Step 9 — Optional: GitHub backup
+#### Step 10 — Optional: GitHub backup
 
 Add to `<HermesHome>\.env`:
 
@@ -323,7 +335,7 @@ Editing `<HermesHome>\.env` by hand works too, because the scripts re-read it on
 
 #### Windows notes
 
-- **Cron fires only while the gateway is running.** Check with `hermes gateway status`. The installer registers a scheduled task named `Hermes_Gateway`.
+- **Cron fires only while the gateway is running.** `hermes gateway install` registers the `Hermes_Gateway` scheduled task and starts it (see Step 7); confirm with `hermes gateway status`.
 - **Caches stay on `C:`** even with `-HermesHome` on `D:` — `uv`, npm, the Whisper model, and Playwright's Chromium. To move them, set these **before** Step 2/3:
   ```powershell
   [Environment]::SetEnvironmentVariable('UV_CACHE_DIR','D:\Hermes\cache\uv','User')

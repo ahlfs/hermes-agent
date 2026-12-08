@@ -277,6 +277,10 @@ def test_wizard_refreshes_path_so_the_next_steps_it_prints_actually_run(tmp_path
     assert result.returncode == 0, out
     assert "Second Brain setup complete" in result.stdout
     assert "hermes doctor" in result.stdout, out
+    # The gateway line must name the PERSISTENT command. Bare `hermes gateway`
+    # runs in the foreground and dies with the window, so the three cron jobs
+    # this wizard just registered would never fire.
+    assert "hermes gateway install" in result.stdout, out
     # An absolute path that exists: the old step 4 was repo-relative, so it only
     # worked from the checkout directory.
     sync_script = REPO_ROOT / "scripts" / "second-brain" / "sync-second-brain.sh"
