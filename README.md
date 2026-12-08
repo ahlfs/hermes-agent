@@ -521,7 +521,7 @@ The path is machine-specific. `where.exe bash` shows the relay first; `HERMES_GI
 $env:HERMES_GIT_BASH_PATH
 ```
 
-Two things keep this from recurring. Scheduled runs use `hermes cron` — the cron ticker resolves Git Bash on its own, so the nightly sync never hits this. Manual runs should quote the full path the wizard prints. The wizard now prints the resolved Git Bash path instead of a bare `bash`, and warns when it had to skip the WSL launcher; re-download the installer to get that.
+Two things keep this from recurring. Scheduled runs never touch `bash` from PATH: the wizard registers each job as a `.py` wrapper in `%HERMES_HOME%\scripts`, which the scheduler launches with the same interpreter already running the gateway. That wrapper delegates to `scripts/second-brain/run-pipeline.py`, which resolves Git Bash the way the installer records it (`HERMES_GIT_BASH_PATH`, the portable Git under `%LOCALAPPDATA%\hermes\git`, the known Git-for-Windows folders) and rejects the WSL stub outright — so cron keeps working without patching `cron/scheduler_script.py`. Manual runs should quote the full path the wizard prints; the wizard prints the resolved Git Bash path instead of a bare `bash`, and warns when it had to skip the WSL relay.
 
 #### Setup looks frozen right after `Previous config backed up to:`
 
@@ -536,8 +536,10 @@ Nothing is being downloaded and no prompt is waiting for you. `config.yaml` was 
 Three ways out, cheapest first:
 
 ```powershell
-# 1. It is bounded now (2.5s) — just press Enter; the summary follows.
-# 2. Skip the probe entirely for this run:
+# 1. The wizard writes AWS_EC2_METADATA_DISABLED=true into %HERMES_HOME%\.env, which
+#    the CLI loads, so the chain answers "no" immediately instead of probing. Re-run
+#    the wizard (or add that line to .env yourself) and the summary appears at once.
+# 2. Skip the probe for this session only:
 $env:AWS_EC2_METADATA_DISABLED = "true"
 # 3. Or stop guessing and ask the process what it is doing (use the python.exe PID
 #    from Get-Process python):
@@ -552,6 +554,30 @@ hermes model
 ```
 
 `hermes doctor` confirms the result afterwards.
+
+#### `hermes update` refuses: `Other Hermes processes are running from this install's venv`
+
+On Windows the update replaces compiled extensions (`.pyd`) inside the venv, so a running gateway keeps them locked. The updater pauses it first; if a process still holds the venv it refuses rather than race the sync and leave a broken install.
+
+```
+✗ Other Hermes processes are running from this install's venv:
+  PID 4176  python.exe  D:\Hermes\...  ← gateway
+```
+
+An *elevated* gateway (the one started through the UAC prompt) cannot be stopped from a normal terminal, so the refusal repeats on every attempt. Stop it with the same privileges it was started with:
+
+```powershell
+# In PowerShell opened as Administrator:
+hermes gateway stop
+# If that does not clear it, by PID (as printed by the updater):
+taskkill /F /T /PID 4176
+# Confirm nothing from this install is left (expect no output):
+Get-Process python,hermes -ErrorAction SilentlyContinue | Where-Object { $_.Path -like 'D:\Hermes\*' }
+```
+
+Then run `hermes update` from that same elevated window, and afterwards `hermes gateway restart`. Never use `--force-venv` to get past this: it skips the guard and can leave a half-replaced venv.
+
+If the run ends with `RuntimeError: Windows gateway relaunch after update was not verified alive`, that part is cosmetic — the refusal had already printed its instructions and left the install untouched. Follow the three commands above.
 
 ---
 

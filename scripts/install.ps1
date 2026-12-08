@@ -350,12 +350,6 @@ if ($PSBoundParameters.ContainsKey('HermesHome')) {
 }
 if ($PSBoundParameters.ContainsKey('InstallDir')) {
     $InstallDir = ConvertTo-LongPath $InstallDir
-} elseif ($PSBoundParameters.ContainsKey('HermesHome')) {
-    # -HermesHome is the DATA dir. Keep the checkout beside it unless the caller
-    # pinned -InstallDir: otherwise `-HermesHome D:\Hermes` silently leaves the
-    # code on C: while config/data/venv go to D:, and `hermes update` later
-    # re-derives a single install from one of them.
-    $InstallDir = ConvertTo-LongPath (Join-Path $HermesHome 'hermes-agent')
 } else {
     $InstallDir = ConvertTo-LongPath $(
         if ($env:HERMES_HOME) { "$env:HERMES_HOME\hermes-agent" } else { "$env:LOCALAPPDATA\hermes\hermes-agent" }

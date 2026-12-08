@@ -36,8 +36,7 @@ from hermes_cli.update_cmd_windows import (  # noqa: F401
     _refresh_bootstrap_cache_scripts, _refresh_windows_gateway_launchers,
     _refuse_gateway_ancestor_tree_kill, _relaunch_stopped_serves,
     _restore_windows_gateway_service, _resume_windows_gateways_after_update,
-    _resume_windows_gateways_and_merge_outcome, _resume_windows_gateways_at_exit,
-    _self_and_non_gateway_ancestor_pids,
+    _resume_windows_gateways_and_merge_outcome, _self_and_non_gateway_ancestor_pids,
     _serve_relaunch_commands, _start_windows_gateway_service, _stop_process_trees,
     _stop_windows_gateway_service, _venv_launcher_ancestors,
     _wait_for_windows_update_gateway_exit, _write_update_planned_stop_marker)
@@ -864,7 +863,7 @@ def _apply_parked_branch_guard(
             git_cmd, _m().PROJECT_ROOT, current_branch, branch, switch_block_reason)
         print()
         print(f"⚠ Update finished — code update SKIPPED{_branch_head_suffix(git_cmd, _m().PROJECT_ROOT)}")
-        _resume_windows_gateways_at_exit(_windows_gateway_resume)
+        _m()._resume_windows_gateways_after_update(_windows_gateway_resume)
         sys.exit(1)
     if not switch_block_reason.startswith("unmerged:"):
         print(f"  ⚠ Checkout was parked on '{current_branch}' (fully merged) — switching back to {branch}...")
@@ -1115,7 +1114,7 @@ def _verify_head_after_pull(
         print(
             "  Reattach to the branch and retry: "
             f"git -C {_m().PROJECT_ROOT} checkout {branch} && hermes update")
-        _resume_windows_gateways_at_exit(_windows_gateway_resume)
+        _m()._resume_windows_gateways_after_update(_windows_gateway_resume)
         sys.exit(1)
 
     # HEAD must be on the target or "Code updated!" is a lie; an IN-PLACE update is the one
@@ -1129,7 +1128,7 @@ def _verify_head_after_pull(
         print(
             "  Switch to the target branch and retry: "
             f"git -C {_m().PROJECT_ROOT} checkout {branch} && hermes update")
-        _resume_windows_gateways_at_exit(_windows_gateway_resume)
+        _m()._resume_windows_gateways_after_update(_windows_gateway_resume)
         sys.exit(1)
     return post_pull_sha
 
@@ -1300,10 +1299,7 @@ def _cmd_update_impl(args, gateway_mode: bool):
     _windows_gateway_resume = _m()._pause_windows_gateways_for_update()
     if _windows_gateway_resume:
         import atexit as _atexit
-        # Guarded wrapper, not the raw resume: atexit has nowhere to propagate to, so an escaping
-        # exception prints "Exception ignored in atexit callback" AFTER the command reported its real
-        # outcome — reading as a second, unrelated crash (Windows gateway restart, #48820).
-        _atexit.register(_resume_windows_gateways_at_exit, _windows_gateway_resume)
+        _atexit.register(_m()._resume_windows_gateways_after_update, _windows_gateway_resume)
 
     # Any venv python still running (typically the Desktop `hermes serve` backend) keeps .pyd
     # locked and would corrupt the sync; refuse rather than race (the app respawns a killed

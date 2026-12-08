@@ -566,3 +566,118 @@ def test_wizard_keeps_the_stored_vault_when_vaultpath_is_omitted(tmp_path):
     assert f"OBSIDIAN_VAULT_DIR={stored}" in written, written
     assert not (home / ".env.backup").exists(), "no rewrite means no backup"
     assert (chosen / "04-Wiki").is_dir()
+
+
+# ── Cron registration and .env without patching core ─────────────────────────
+# Core runs `.sh` cron jobs with `bash` resolved from PATH. On a default Windows
+# install that is C:\Windows\System32\bash.exe -- the WSL launcher -- so a `.sh`
+# wrapper left every Second Brain job dead ("execvpe(/bin/bash) failed"). And
+# core's provider resolution probes the EC2 metadata endpoint, which freezes the
+# setup summary on networks that drop link-local traffic. Both are fixed from the
+# wizard (a .py wrapper, and a switch in .env) so no core file is modified.
+HERMES_SHIM = """#!/bin/sh
+printf '%s\\n' "$*" >> "$HERMES_LOG"
+case " $* " in
+  *" cron list "*)
+    echo 'aaaa11 [active]'
+    echo '  Name:      second-brain-sync'
+    echo 'aaaa12 [active]'
+    echo '  Name:      skills-sync'
+    echo 'aaaa13 [active]'
+    echo '  Name:      daily-reflection'
+    ;;
+esac
+exit 0
+"""
+
+
+def _run_wizard_with_cron(tmp_path: Path, hermes_home: Path):
+    """Run the real wizard with only the venv step skipped, so step 7 executes."""
+    assert PWSH is not None  # guarded by the caller's skipif
+    (tmp_path / "home").mkdir(exist_ok=True)
+    bin_dir = tmp_path / "cronbin"
+    hermes_log = tmp_path / "hermes-calls.log"
+    _write_exe(bin_dir / "hermes", HERMES_SHIM)
+    # -SkipVenv still verifies the interpreter exists.
+    _write_exe(
+        hermes_home / "venv-second-brain" / "Scripts" / "python.exe",
+        "#!/bin/sh\nexit 0\n",
+    )
+    env = {
+        "HOME": str(tmp_path / "home"),
+        "PATH": f"{bin_dir}:/usr/bin:/bin",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        # Unlocks the wizard's own platform guard; nothing else is faked.
+        "OS": "Windows_NT",
+        "HERMES_LOG": str(hermes_log),
+        "POWERSHELL_TELEMETRY_OPTOUT": "1",
+    }
+    result = subprocess.run(
+        [
+            PWSH, "-NoProfile", "-File", str(REPO_ROOT / "setup-secondbrain.ps1"),
+            "-RepoPath", str(REPO_ROOT), "-HermesHome", str(hermes_home), "-SkipVenv",
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env=env,
+        cwd=str(tmp_path),
+        timeout=180,
+    )
+    return result, hermes_log
+
+
+@pytest.mark.skipif(PWSH is None, reason="pwsh is required to run the PowerShell wizard")
+def test_cron_jobs_are_registered_as_py_wrappers_not_sh(tmp_path):
+    """A .sh cron wrapper cannot work on Windows: core resolves `bash` from PATH.
+
+    PATH holds the WSL launcher before Git Bash on a default install, and that
+    launcher cannot open a Windows script path. A .py wrapper is launched with
+    the interpreter already running the gateway, and it delegates to
+    run-pipeline.py, which resolves Git Bash itself.
+    """
+    hermes_home = tmp_path / "Hermes"
+    result, hermes_log = _run_wizard_with_cron(tmp_path, hermes_home)
+    out = result.stdout + result.stderr
+    assert result.returncode == 0, out
+
+    scripts_dir = hermes_home / "scripts"
+    registered = sorted(p.name for p in scripts_dir.iterdir())
+    wrapper = scripts_dir / "sync-second-brain.py"
+    assert wrapper.is_file(), f"no .py cron wrapper written; got {registered}"
+    assert not (scripts_dir / "sync-second-brain.sh").exists(), (
+        f"a .sh wrapper would hit the WSL launcher; got {registered}"
+    )
+
+    body = wrapper.read_text(encoding="utf-8")
+    assert "run-pipeline.py" in body, body
+    assert "sync-second-brain.sh" in body, body
+
+    calls = hermes_log.read_text(encoding="utf-8")
+    assert "--script sync-second-brain.py" in calls, calls
+
+
+@pytest.mark.skipif(PWSH is None, reason="pwsh is required to run the PowerShell wizard")
+def test_env_disables_the_link_local_aws_probe(tmp_path):
+    """core resolves providers through boto3, whose chain probes 169.254.169.254.
+
+    On a host that drops link-local traffic every SYN is held until the retry
+    budget runs out, which froze `hermes setup` right after "Previous config
+    backed up to:" with no output and no prompt. The switch in .env is loaded by
+    the CLI, so the freeze is fixed without patching agent/bedrock_adapter.py.
+    """
+    hermes_home = tmp_path / "Hermes"
+    result = _run_wizard(tmp_path, hermes_home)
+    out = result.stdout + result.stderr
+    assert result.returncode == 0, out
+
+    env_file = hermes_home / ".env"
+    env_text = env_file.read_text(encoding="utf-8")
+    assert "AWS_EC2_METADATA_DISABLED=true" in env_text, env_text
+
+    # Re-running the wizard must be a no-op, not a second copy of the switch.
+    again = _run_wizard(tmp_path, hermes_home)
+    assert again.returncode == 0, again.stdout + again.stderr
+    env_text = env_file.read_text(encoding="utf-8")
+    assert env_text.count("AWS_EC2_METADATA_DISABLED=true") == 1, env_text

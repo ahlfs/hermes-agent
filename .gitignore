@@ -264,3 +264,7 @@ scripts/setup-bypass.sh
 
 # Disposable profile created by scripts/probe_active_session_exclusivity.py
 .probe-home/
+
+# Test-runner caches (regenerated locally, never committed)
+test_durations.json
+.bytecode-fingerprint

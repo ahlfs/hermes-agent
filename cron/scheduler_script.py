@@ -294,35 +294,13 @@ def _resolve_script_path(script_path: str) -> tuple[Optional[Path], Optional[str
     return path, None
 
 
-def _resolve_bash() -> Optional[str]:
-    """Interpreter for ``.sh``/``.bash`` cron scripts, or None when bash is absent.
-
-    On Windows this MUST go through the canonical resolver: Git Bash is usually
-    installed but NOT on PATH — the installer records its location in
-    ``HERMES_GIT_BASH_PATH`` (and may ship PortableGit under LOCALAPPDATA) — and
-    a bare ``shutil.which("bash")`` can return WSL's bash, which cannot open
-    Windows paths and fails on the script path instead of the interpreter. On
-    POSIX the historical which→/bin/bash ladder is kept so a non-bash ``$SHELL``
-    (zsh, fish) never gets handed a ``.sh`` script.
-    """
-    if sys.platform == "win32":
-        try:
-            from tools.environments.local import _find_bash
-
-            return _find_bash()
-        except Exception:
-            pass
-    return shutil.which("bash") or ("/bin/bash" if os.path.isfile("/bin/bash") else None)
-
-
 def _script_argv(path: Path) -> tuple[Optional[list[str]], dict[str, str], Optional[str]]:
     """``(argv, env_overlay, error)`` for a validated script. Interpreter by extension — the
     shebang is deliberately NOT honoured (small, auditable surface): ``.sh``/``.bash`` → bash,
     else ``sys.executable`` (Windows uv-venv overlay gets the .pth bootstrap)."""
     if path.suffix.lower() in {".sh", ".bash"}:
-        # _resolve_bash() finds Git Bash via HERMES_GIT_BASH_PATH / PortableGit on Windows;
-        # None there → clear error instead of a "[WinError 2]".
-        _bash = _resolve_bash()
+        # which() finds Git Bash on Windows; None there → clear error instead of a "[WinError 2]".
+        _bash = shutil.which("bash") or ("/bin/bash" if os.path.isfile("/bin/bash") else None)
         if _bash is None:
             return None, {}, (
                 f"Cannot run .sh/.bash script {path.name!r}: bash not found on PATH. "

@@ -627,6 +627,29 @@ if ($existingIndex -ge 0) {
     Write-Ok "Configured OBSIDIAN_VAULT_DIR in $envFile"
 }
 
+# ── 6b. Skip the link-local AWS metadata probe ────────────────────────────
+# Core's provider resolution asks boto3 for credentials; with nothing local it
+# probes the EC2 metadata endpoint (169.254.169.254). A host that drops
+# link-local traffic holds each SYN until the retry budget runs out, which freezes
+# `hermes setup` right after "Previous config backed up to:" with no output and no
+# prompt. Setting this in .env (the CLI loads it) makes the chain answer "no"
+# immediately, so the freeze is fixed without patching agent/bedrock_adapter.py.
+$probeKey = 'AWS_EC2_METADATA_DISABLED'
+$hasProbeKey = $false
+foreach ($line in $envLines) {
+    if ($line -match "^\s*$probeKey\s*=") { $hasProbeKey = $true; break }
+}
+if (-not $hasProbeKey) {
+    if ($envLines.Count -gt 0 -and $envLines[$envLines.Count - 1].Trim() -ne '') {
+        $envLines.Add('') | Out-Null
+    }
+    $envLines.Add('# Answer "no AWS credentials" without probing 169.254.169.254') | Out-Null
+    $envLines.Add("$probeKey=true") | Out-Null
+    $envText = ($envLines -join [Environment]::NewLine) + [Environment]::NewLine
+    Write-TextFile -Path $envFile -Content $envText
+    Write-Ok "Set $probeKey=true in $envFile"
+}
+
 # ── 7. Cron jobs ──────────────────────────────────────────────────────────
 Write-Step '7/7  Scheduled jobs (hermes cron)'
 
@@ -666,11 +689,30 @@ if ($SkipCron) {
             continue
         }
 
-        # The scheduler only launches scripts that live in HERMES_HOME\scripts,
-        # so each job gets a thin wrapper that execs the real pipeline in Git Bash.
+        # The scheduler only launches scripts that live in HERMES_HOME\scripts, so
+        # each job gets a thin wrapper. It is a .py wrapper, NOT a .sh one: core
+        # launches .sh with `bash` resolved from PATH, and on a default Windows box
+        # that is C:\Windows\System32\bash.exe -- the WSL launcher -- which cannot
+        # open a Windows script path ("execvpe(/bin/bash) failed"). A .py job is
+        # launched with the interpreter already running the gateway, and
+        # scripts/second-brain/run-pipeline.py resolves Git Bash itself. That keeps
+        # cron working without patching cron/scheduler_script.py.
+        $wrapperName = [System.IO.Path]::GetFileNameWithoutExtension($job.File) + '.py'
+        $legacyWrapper = Join-Path $scriptsDir $job.File
+        if (Test-Path -LiteralPath $legacyWrapper) { Remove-Item -LiteralPath $legacyWrapper -Force }
+        $wrapperPath = Join-Path $scriptsDir $wrapperName
         $targetForBash = $realScript -replace '\\', '/'
-        $wrapperPath = Join-Path $scriptsDir $job.File
-        $wrapper = "#!/usr/bin/env bash`nexec bash `"$targetForBash`" `"`$@`"`n"
+        $runnerForWrapper = (Join-Path $sbDir 'run-pipeline.py') -replace '\\', '/'
+        $wrapper = @'
+#!/usr/bin/env python3
+"""Thin launcher for a Second Brain pipeline; logic lives in run-pipeline.py."""
+import runpy
+import sys
+
+sys.argv = ["run-pipeline.py", "__TARGET__"]
+runpy.run_path(r"__RUNNER__", run_name="__main__")
+'@
+        $wrapper = $wrapper.Replace('__TARGET__', $targetForBash).Replace('__RUNNER__', $runnerForWrapper)
         Write-TextFile -Path $wrapperPath -Content $wrapper
 
         foreach ($oldId in (Get-CronJobIds -HermesCli $hermes -JobName $job.Name)) {
@@ -682,7 +724,7 @@ if ($SkipCron) {
         Invoke-Native -File $hermes -Arguments @(
             'cron', 'create',
             '--name', $job.Name,
-            '--script', $job.File,
+            '--script', $wrapperName,
             '--no-agent',
             $job.Schedule,
             $job.Desc
@@ -729,8 +771,9 @@ if ($hermesCmd) {
     Write-Host "    Launcher: $(Join-Path $hermesHome 'bin\hermes.exe')"
 }
 if ($gitBash.Path) {
-    # Bare `bash` resolves to the WSL relay on many Windows machines; the printed
-    # command must be the interpreter the cron ticker itself will use.
+    # Bare `bash` resolves to the WSL relay on many Windows machines. The printed
+    # command uses the same interpreter scripts/second-brain/run-pipeline.py hands
+    # the scheduled job, so a manual run tests the real path.
     Write-Host "    4. & `"$($gitBash.Path)`" `"$sbSync`"   # first manual sync"
 } else {
     Write-Warn 'Step 4 needs Git Bash, which is not installed yet.'

@@ -452,7 +452,7 @@ Path-nya berbeda per mesin. `where.exe bash` menampilkan relay lebih dulu; `HERM
 $env:HERMES_GIT_BASH_PATH
 ```
 
-Ada dua hal yang membuat ini tidak terulang. Sync terjadwal memakai `hermes cron` — cron ticker me-resolve Git Bash sendiri, jadi sync malam tidak pernah kena ini. Sync manual harus mengutip path lengkap yang dicetak wizard. Wizard sekarang mencetak path Git Bash hasil resolve, bukan `bash` polos, dan memberi peringatan kalau ia harus melewati launcher WSL; unduh ulang installer untuk mendapatkannya.
+Ada dua hal yang membuat ini tidak terulang. Sync terjadwal tidak pernah menyentuh `bash` pada PATH: wizard mendaftarkan setiap job sebagai wrapper `.py` di `%HERMES_HOME%\scripts`, yang dijalankan scheduler dengan interpreter yang sudah menjalankan gateway. Wrapper itu memanggil `scripts/second-brain/run-pipeline.py`, yang me-resolve Git Bash seperti cara installer mencatatnya (`HERMES_GIT_BASH_PATH`, portable Git di `%LOCALAPPDATA%\hermes\git`, folder Git-for-Windows yang dikenal) dan menolak launcher WSL — jadi cron tetap jalan tanpa menambal `cron/scheduler_script.py`. Sync manual harus mengutip path lengkap yang dicetak wizard; wizard sekarang mencetak path Git Bash hasil resolve, bukan `bash` polos, dan memberi peringatan kalau ia harus melewati launcher WSL.
 
 #### Setup terlihat macet tepat setelah `Previous config backed up to:`
 
@@ -467,8 +467,10 @@ Tidak ada yang sedang diunduh dan tidak ada prompt yang menunggu jawaban. `confi
 Tiga jalan keluar, dari yang paling murah:
 
 ```powershell
-# 1. Sekarang sudah dibatasi (2,5 detik) — cukup tekan Enter; ringkasan menyusul.
-# 2. Lewati probe itu untuk sesi ini:
+# 1. Wizard menulis AWS_EC2_METADATA_DISABLED=true ke %HERMES_HOME%\.env, yang dibaca
+#    CLI, sehingga rantai kredensial langsung menjawab "tidak ada" tanpa probe.
+#    Jalankan ulang wizard (atau tambahkan baris itu ke .env sendiri).
+# 2. Lewati probe hanya untuk sesi ini:
 $env:AWS_EC2_METADATA_DISABLED = "true"
 # 3. Atau berhenti menebak dan tanya langsung ke prosesnya (pakai PID python.exe
 #    dari Get-Process python):
@@ -483,6 +485,30 @@ hermes model
 ```
 
 `hermes doctor` memastikan hasilnya setelahnya.
+
+#### `hermes update` menolak: `Other Hermes processes are running from this install's venv`
+
+Di Windows, update mengganti ekstensi terkompilasi (`.pyd`) di dalam venv, sehingga gateway yang sedang jalan memegang lock-nya. Updater menjeda gateway lebih dulu; kalau masih ada proses yang memegang venv, dia menolak daripada berlomba dengan sync dan meninggalkan instalasi rusak.
+
+```
+✗ Other Hermes processes are running from this install's venv:
+  PID 4176  python.exe  D:\Hermes\...  ← gateway
+```
+
+Gateway yang **elevated** (yang dijalankan lewat prompt UAC) tidak bisa dihentikan dari terminal biasa, jadi penolakan itu berulang di setiap percobaan. Hentikan dengan hak akses yang sama seperti saat ia dijalankan:
+
+```powershell
+# Di PowerShell yang dibuka sebagai Administrator:
+hermes gateway stop
+# Kalau belum bersih, hentikan per PID (seperti yang dicetak updater):
+taskkill /F /T /PID 4176
+# Pastikan tidak ada sisa dari instalasi ini (harusnya tanpa output):
+Get-Process python,hermes -ErrorAction SilentlyContinue | Where-Object { $_.Path -like 'D:\Hermes\*' }
+```
+
+Lalu jalankan `hermes update` dari jendela elevated yang sama, dan setelahnya `hermes gateway restart`. Jangan pakai `--force-venv` untuk melewati ini: itu melewati guard dan bisa meninggalkan venv yang setengah terganti.
+
+Kalau proses berakhir dengan `RuntimeError: Windows gateway relaunch after update was not verified alive`, bagian itu hanya kosmetik — penolakan sebelumnya sudah mencetak instruksinya dan tidak menyentuh instalasi. Ikuti tiga perintah di atas.
 
 ---
 

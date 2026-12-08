@@ -1138,27 +1138,6 @@ def _resume_windows_gateways_after_update(token: dict | None) -> None:
         print(f"{lead}  ✓ Restarting {unmapped_relaunched} unmapped Windows gateway process(es)")
 
 
-def _resume_windows_gateways_at_exit(token: dict | None) -> None:
-    """``_resume_windows_gateways_after_update`` for callers with nowhere to propagate to.
-
-    Two kinds exist: the ``atexit`` hook registered by the update command, and every exit path that
-    has already printed an intentional message and is about to ``sys.exit`` with a specific code
-    (venv-guard refusal, parked-branch skip, no-op pull, self-lock deferral). In both, an escaping
-    restart or liveness failure replaces that message with an updater traceback — from atexit,
-    printed as a trailing "Exception ignored in atexit callback" that reads as a second, unrelated
-    crash. The restart failure is already reported as a warning and the caller's exit code is
-    unchanged, so the user's next step (``hermes gateway restart``) stays the same.
-    """
-    from hermes_cli.update_cmd import _m
-    try:
-        _m()._resume_windows_gateways_after_update(token)
-    except Exception as exc:
-        print(
-            f"\n  ⚠ Windows gateway restart after update did not complete: {exc}\n"
-            "    Restart it yourself when convenient: hermes gateway restart"
-        )
-
-
 def _resume_windows_gateways_and_merge_outcome(outcome, _windows_gateway_resume, gateway_mode: bool):
     """Resume gateways paused for a Windows update and fold the token into ``outcome``'s systemd/launchd-style
     bookkeeping so reconciliation never reports a healthy gateway as unaccounted. Must never abort the update."""
@@ -1236,10 +1215,7 @@ def _clear_windows_venv_holders_or_exit(args, gateway_mode: bool, _windows_gatew
     from hermes_cli.update_cmd import _m, _record_update_step, _refuse_gateway_ancestor_tree_kill
 
     def _resume_and_exit():
-        # Best-effort by contract: this is the REFUSAL path, whose whole job is to leave the install
-        # untouched and print `hermes update` + `--force-venv` instructions before exiting 2. A restart
-        # or liveness failure must not turn that into an updater traceback.
-        _resume_windows_gateways_at_exit(_windows_gateway_resume)
+        _m()._resume_windows_gateways_after_update(_windows_gateway_resume)
         sys.exit(2)
 
     holders = _m()._detect_venv_python_processes()
