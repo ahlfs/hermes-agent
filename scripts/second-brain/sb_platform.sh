@@ -22,13 +22,38 @@ sb_is_windows() {
   [ "$SB_IS_WINDOWS" = true ]
 }
 
+# sb_hermes_home — print the Hermes data dir (config.yaml, .env, memories/,
+# scripts/, venv-second-brain).
+#
+# HERMES_HOME wins. The official Windows installer sets it to
+# %LOCALAPPDATA%\hermes by default and to whatever the user passed as
+# -HermesHome otherwise (e.g. D:\Hermes), so hardcoding $HOME/.hermes silently
+# writes .env, memories and the vault path somewhere the agent never reads.
+sb_hermes_home() {
+  if [ -n "${HERMES_HOME:-}" ]; then
+    sb_norm_path "$HERMES_HOME"
+    return 0
+  fi
+  if sb_is_windows; then
+    if [ -n "${LOCALAPPDATA:-}" ]; then
+      sb_norm_path "$LOCALAPPDATA/hermes"
+    else
+      sb_norm_path "$HOME/AppData/Local/hermes"
+    fi
+    return 0
+  fi
+  printf '%s\n' "$HOME/.hermes"
+}
+
 # sb_venv_python — print the Second Brain venv interpreter, or fail.
 # Accepts both layouts: POSIX (bin/python) and Windows (Scripts/python.exe).
 # The OS-preferred layout is tried first, the other one is still accepted so a
 # venv created on one platform and mounted on another keeps working.
 sb_venv_python() {
-  local dir cand
+  local dir cand home_dir
+  home_dir="$(sb_hermes_home)"
   for dir in \
+    "$home_dir/venv-second-brain" \
     "$HOME/.hermes/venv-second-brain" \
     "$HOME/lam-cyberlab/.venv-second-brain"; do
     [ -d "$dir" ] || continue
@@ -65,11 +90,18 @@ sb_python_cmd() {
 # sb_hermes_bin — print the hermes CLI launcher, or fail.
 # Windows installs create venv\Scripts\hermes.exe rather than venv/bin/hermes.
 sb_hermes_bin() {
-  local c
+  local c home_dir
+  home_dir="$(sb_hermes_home)"
   for c in hermes hermes.exe; do
     if command -v "$c" >/dev/null 2>&1; then command -v "$c"; return 0; fi
   done
   for c in \
+    "$home_dir/hermes-agent/venv/Scripts/hermes.exe" \
+    "$home_dir/hermes-agent/venv/bin/hermes" \
+    "$home_dir/hermes-agent/.venv/Scripts/hermes.exe" \
+    "$home_dir/hermes-agent/.venv/bin/hermes" \
+    "$home_dir/bin/hermes.exe" \
+    "$home_dir/bin/hermes" \
     "$HOME/.hermes/hermes-agent/venv/Scripts/hermes.exe" \
     "$HOME/.hermes/hermes-agent/venv/bin/hermes" \
     "$HOME/.hermes/hermes-agent/.venv/Scripts/hermes.exe" \

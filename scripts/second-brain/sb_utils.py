@@ -11,9 +11,26 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from _vault import resolve_vault  # type: ignore
 
+def hermes_home() -> Path:
+    """Return the Hermes data directory.
+
+    HERMES_HOME wins: the Windows installer defaults it to %LOCALAPPDATA%\\hermes
+    and honours -HermesHome (e.g. D:\\Hermes). Hardcoding ``~/.hermes`` reads a
+    directory the agent never writes on Windows.
+    """
+    explicit = (os.environ.get("HERMES_HOME") or "").strip()
+    if explicit:
+        return Path(explicit)
+    if os.name == "nt":
+        local = (os.environ.get("LOCALAPPDATA") or "").strip()
+        base = Path(local) if local else Path.home() / "AppData" / "Local"
+        return base / "hermes"
+    return Path.home() / ".hermes"
+
+
 def get_hermes_env():
-    """Load env variables from ~/.hermes/.env and return api_key and port."""
-    env_path = Path.home() / ".hermes" / ".env"
+    """Load env variables from $HERMES_HOME/.env and return api_key and port."""
+    env_path = hermes_home() / ".env"
     api_key = ""
     port = "8642" # Default Hermes API port
     
@@ -56,7 +73,7 @@ def call_hermes_api(prompt: str, temperature: float = 0.3, timeout: int = 120) -
 
 def get_chat_history(hours_back: int = 24, truncate_len: int = 1000) -> str:
     """Fetch recent chat history from Hermes state.db, optimized for tokens."""
-    db_path = Path.home() / ".hermes" / "state.db"
+    db_path = hermes_home() / "state.db"
     if not db_path.exists():
         return ""
         

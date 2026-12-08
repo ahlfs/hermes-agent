@@ -41,7 +41,12 @@ param(
     [string]$VaultPath = '',
     [switch]$SkipVenv,
     [switch]$SkipCron,
-    [string]$RepoPath = ''
+    [string]$RepoPath = '',
+    # Hermes data dir (config.yaml, .env, memories/, scripts/). Defaults to
+    # $env:HERMES_HOME, then %LOCALAPPDATA%\hermes on Windows -- the same
+    # resolution the official installer uses. Pass -HermesHome 'D:\Hermes'
+    # when Hermes was installed with -HermesHome on another drive.
+    [string]$HermesHome = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -74,6 +79,15 @@ function Resolve-HermesCli {
     $candidates = New-Object System.Collections.Generic.List[string]
     $cmd = Get-Command hermes -ErrorAction SilentlyContinue
     if ($cmd) { $candidates.Add($cmd.Source) | Out-Null }
+    # $hermesHome is resolved before this runs; it points at the real data dir
+    # (D:\Hermes, %LOCALAPPDATA%\hermes, ...), not a hardcoded ~\.hermes.
+    if ($hermesHome) {
+        $candidates.Add((Join-Path $hermesHome 'bin\hermes.exe')) | Out-Null
+        $candidates.Add((Join-Path $hermesHome 'hermes-agent\venv\Scripts\hermes.exe')) | Out-Null
+    }
+    if ($RepoPath) {
+        $candidates.Add((Join-Path $RepoPath 'venv\Scripts\hermes.exe')) | Out-Null
+    }
     if ($env:LOCALAPPDATA) {
         $candidates.Add((Join-Path $env:LOCALAPPDATA 'hermes\bin\hermes.exe')) | Out-Null
     }
@@ -105,6 +119,27 @@ function Resolve-Python {
     $py = Get-Command py -ErrorAction SilentlyContinue
     if ($py) { return @{ File = $py.Source; Pre = @('-3') } }
     return $null
+}
+
+function Resolve-HermesHome {
+    # Same resolution order as the official installer and hermes_constants:
+    # explicit -HermesHome > HERMES_HOME > %LOCALAPPDATA%\hermes > ~\.hermes.
+    # Getting this wrong writes .env and memories into a directory the agent
+    # never reads -- the whole pipeline then silently no-ops.
+    if ($script:HermesHome) { return (ConvertTo-FullPath $script:HermesHome) }
+    if ($env:HERMES_HOME) { return (ConvertTo-FullPath $env:HERMES_HOME) }
+    if ($env:LOCALAPPDATA) { return (Join-Path $env:LOCALAPPDATA 'hermes') }
+    return (Join-Path $HOME '.hermes')
+}
+
+function ConvertTo-FullPath {
+    param([Parameter(Mandatory = $true)][string]$Path)
+    $expanded = [System.Environment]::ExpandEnvironmentVariables($Path)
+    try {
+        return [System.IO.Path]::GetFullPath($expanded)
+    } catch {
+        return $expanded
+    }
 }
 
 function Invoke-Native {
@@ -153,6 +188,17 @@ if (-not (Test-Path -LiteralPath $requirements)) {
 }
 Write-Ok "Repository: $RepoPath"
 
+# Resolve the data dir once, before anything writes to it. On Windows the
+# official installer defaults HERMES_HOME to %LOCALAPPDATA%\hermes, so the old
+# hardcoded $HOME\.hermes sent .env, memories and the venv to a directory the
+# agent never reads -- the whole pipeline silently no-opped.
+$hermesHome = Resolve-HermesHome
+Write-Ok "Hermes home: $hermesHome"
+if ($env:HERMES_HOME -and ((ConvertTo-FullPath $env:HERMES_HOME) -ne $hermesHome)) {
+    Write-Warn "HERMES_HOME points at $env:HERMES_HOME but this wizard is writing to $hermesHome."
+    Write-Warn 'Re-run the core installer with the matching -HermesHome, or drop -HermesHome here.'
+}
+
 $hermes = Resolve-HermesCli
 if (-not $hermes) {
     Write-Fail 'hermes CLI not found.'
@@ -185,7 +231,7 @@ if ($bashCmd) {
 # ── 2. Virtual environment ────────────────────────────────────────────────
 Write-Step '2/7  Second Brain virtual environment'
 
-$venvDir = Join-Path $HOME '.hermes\venv-second-brain'
+$venvDir = Join-Path $hermesHome 'venv-second-brain'
 $venvPython = Join-Path $venvDir 'Scripts\python.exe'
 
 if ($SkipVenv) {
@@ -251,7 +297,6 @@ if ($LASTEXITCODE -ne 0 -or ($probe -notcontains 'IMPORTS_OK' -and "$probe" -not
 # ── 3. Memory templates ───────────────────────────────────────────────────
 Write-Step '3/7  Memory templates'
 
-$hermesHome = Join-Path $HOME '.hermes'
 $memDir = Join-Path $hermesHome 'memories'
 New-Item -ItemType Directory -Force -Path $memDir | Out-Null
 
@@ -381,7 +426,7 @@ if ((Test-Path -LiteralPath $schemaSource) -and -not (Test-Path -LiteralPath $sc
 Write-Ok "Vault ready: $vault"
 
 # ── 6. .env ───────────────────────────────────────────────────────────────
-Write-Step '6/7  ~/.hermes/.env'
+Write-Step "6/7  $hermesHome\.env"
 
 $envFile = Join-Path $hermesHome '.env'
 New-Item -ItemType Directory -Force -Path $hermesHome | Out-Null

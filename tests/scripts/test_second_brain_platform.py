@@ -37,7 +37,12 @@ def _make_executable(path: Path) -> Path:
     return path
 
 
-def _run_helper(expression: str, home: Path, path_dirs: list[str] | None = None):
+def _run_helper(
+    expression: str,
+    home: Path,
+    path_dirs: list[str] | None = None,
+    extra_env: dict[str, str] | None = None,
+):
     """Source the helper in a clean env and return the subprocess result."""
     env = {
         "HOME": str(home),
@@ -46,6 +51,8 @@ def _run_helper(expression: str, home: Path, path_dirs: list[str] | None = None)
         "LANG": "C.UTF-8",
         "LC_ALL": "C.UTF-8",
     }
+    if extra_env:
+        env.update(extra_env)
     return subprocess.run(
         [_bash(), "-c", f'. "{HELPER}"; {expression}'],
         capture_output=True,
@@ -118,3 +125,43 @@ def test_hermes_bin_falls_back_to_windows_venv_launcher(tmp_path):
 
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip().endswith("venv/Scripts/hermes.exe")
+
+
+def test_hermes_home_honors_hermes_home_env(tmp_path):
+    # The Windows installer sets HERMES_HOME (default %LOCALAPPDATA%\hermes,
+    # -HermesHome for another drive). Ignoring it sends .env, memories and the
+    # venv to ~/.hermes, which the agent never reads on Windows.
+    data = tmp_path / "D" / "Hermes"
+
+    result = _run_helper("sb_hermes_home", tmp_path, extra_env={"HERMES_HOME": str(data)})
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == str(data)
+
+
+def test_venv_python_resolves_under_hermes_home(tmp_path):
+    data = tmp_path / "D" / "Hermes"
+    _make_executable(data / "venv-second-brain" / "Scripts" / "python.exe")
+
+    result = _run_helper(
+        "sb_venv_python", tmp_path, extra_env={"HERMES_HOME": str(data)}
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == str(
+        data / "venv-second-brain" / "Scripts" / "python.exe"
+    )
+
+
+def test_relative_bootstraps_and_vaults_stay_inside_hermes_home(tmp_path):
+    # Every hardcoded ~/.hermes write must follow HERMES_HOME, otherwise a
+    # D:\Hermes install leaves cron wrappers and .env in a dead directory.
+    data = tmp_path / "D" / "Hermes"
+    result = _run_helper(
+        'printf "%s|%s" "$(sb_hermes_home)/.env" "$(sb_hermes_home)/scripts"',
+        tmp_path,
+        extra_env={"HERMES_HOME": str(data)},
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == f"{data}/.env|{data}/scripts"

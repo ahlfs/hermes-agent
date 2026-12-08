@@ -31,8 +31,8 @@ if sb_is_windows; then
   info "Platform: Windows ($SB_UNAME) — using Git Bash paths"
 fi
 
-# Load env from ~/.hermes/.env if present
-HERMES_ENV="$HOME/.hermes/.env"
+# Load env from $HERMES_HOME/.env if present
+HERMES_ENV="$(sb_hermes_home)/.env"
 if [ -f "$HERMES_ENV" ]; then
   sb_load_env "$HERMES_ENV" || true
 fi

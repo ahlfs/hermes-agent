@@ -14,7 +14,7 @@ YELLOW='\033[1;33m'
 RED='\033[0;31m'
 NC='\033[0m'
 
-TARGET_DIR="$HOME/.hermes/hermes-agent"
+TARGET_DIR="${HERMES_HOME:-$HOME/.hermes}/hermes-agent"
 REPO_URL="https://github.com/ahlfs/hermes-agent.git"
 
 echo ""
@@ -58,7 +58,7 @@ if ! command -v git >/dev/null 2>&1; then
 fi
 
 # Clone or update repo
-mkdir -p "$HOME/.hermes"
+mkdir -p "${HERMES_HOME:-$HOME/.hermes}"
 if [ -d "$TARGET_DIR/.git" ]; then
     echo -e "${CYAN}→${NC} Folder repositori sudah ada di $TARGET_DIR. Memperbarui..."
     cd "$TARGET_DIR"

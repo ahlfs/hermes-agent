@@ -58,8 +58,8 @@ if ! command -v tesseract >/dev/null 2>&1; then
   sb_missing_tool_hints tesseract | sed 's/^/  /' >&2
 fi
 
-# Load env from ~/.hermes/.env if present
-HERMES_ENV="$HOME/.hermes/.env"
+# Load env from $HERMES_HOME/.env if present
+HERMES_ENV="$(sb_hermes_home)/.env"
 if [ -f "$HERMES_ENV" ]; then
   sb_load_env "$HERMES_ENV" || true
 else
@@ -85,7 +85,7 @@ export SECOND_BRAIN_VAULT="$OBSIDIAN_VAULT_DIR"
 # fall back to the interpreter on PATH.
 if ! VENV_PYTHON="$(sb_venv_python)"; then
   error "Second-brain venv not found. Please run setup first:"
-  echo "  cd ~/.hermes/hermes-agent"
+  echo "  cd $(sb_hermes_home)/hermes-agent"
   if sb_is_windows; then
     echo "  powershell -ExecutionPolicy Bypass -File .\\setup-secondbrain.ps1"
     echo "  (or in Git Bash: bash scripts/second-brain/setup-venv.sh)"
@@ -128,8 +128,8 @@ if [ -n "$HERMES_BIN" ]; then
   if [ -f "$HERMES_ENV" ] && grep -qE '^[A-Z0-9_]*API_KEY=.+' "$HERMES_ENV" 2>/dev/null; then
     HAS_API_KEY=true
   fi
-  if [ ! -f "$HOME/.hermes/config.yaml" ] && [ "$HAS_API_KEY" = false ]; then
-    warn "No inference provider configured: ~/.hermes/config.yaml is missing and .env has no API key."
+  if [ ! -f "$(sb_hermes_home)/config.yaml" ] && [ "$HAS_API_KEY" = false ]; then
+    warn "No inference provider configured: $HERMES_ENV and config.yaml are both missing an API key."
     warn "Passes 3 and 4 will fail until you run: hermes model"
   fi
 fi

@@ -32,19 +32,39 @@ def _executable(path: Path) -> bool:
     return path.is_file() and os.access(path, os.X_OK)
 
 
+def _hermes_home() -> Path:
+    """Hermes data dir: HERMES_HOME, else the platform default.
+
+    Mirrors hermes_constants.get_hermes_home so a Windows install at
+    %LOCALAPPDATA%\\hermes (or D:\\Hermes via -HermesHome) resolves to the
+    checkout that actually exists.
+    """
+    explicit = (os.environ.get("HERMES_HOME") or "").strip()
+    if explicit:
+        return Path(explicit)
+    if IS_WINDOWS:
+        local = (os.environ.get("LOCALAPPDATA") or "").strip()
+        base = Path(local) if local else Path.home() / "AppData" / "Local"
+        return base / "hermes"
+    return Path.home() / ".hermes"
+
+
 def _candidates() -> "list[Path]":
     """Install locations to probe after PATH, OS-preferred layout first."""
     home = Path.home()
-    venv = home / ".hermes" / "hermes-agent" / "venv"
-    dot_venv = home / ".hermes" / "hermes-agent" / ".venv"
+    data = _hermes_home()
+    venv = data / "hermes-agent" / "venv"
+    dot_venv = data / "hermes-agent" / ".venv"
     posix = [
+        data / "bin" / "hermes",
         home / ".local" / "bin" / "hermes",
         venv / "bin" / "hermes",
         dot_venv / "bin" / "hermes",
     ]
-    # The Windows installer writes hermes.exe into venv\Scripts and may also
-    # provision a launcher under %LOCALAPPDATA%\hermes\bin.
+    # The Windows installer writes hermes.exe into venv\\Scripts and may also
+    # provision a launcher under <HermesHome>\\bin.
     windows = [
+        data / "bin" / "hermes.exe",
         venv / "Scripts" / "hermes.exe",
         dot_venv / "Scripts" / "hermes.exe",
     ]

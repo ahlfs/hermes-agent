@@ -16,13 +16,15 @@ success() { echo -e "${GREEN}[OK]${NC} $*"; }
 warn()    { echo -e "${YELLOW}[WARN]${NC} $*"; }
 error()   { echo -e "${RED}[ERROR]${NC} $*" >&2; }
 
-VENV_DIR="$HOME/.hermes/venv-second-brain"
+VENV_DIR=""  # resolved after sb_platform.sh is sourced (HERMES_HOME-aware)
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REQ_FILE="$SCRIPT_DIR/requirements-second-brain.txt"
 
 # Shared platform helpers (venv layout, hermes launcher, .env parsing).
 # shellcheck source=./sb_platform.sh
 . "$SCRIPT_DIR/sb_platform.sh"
+
+VENV_DIR="$(sb_hermes_home)/venv-second-brain"
 
 if sb_is_windows; then
   info "Platform: Windows ($SB_UNAME) via Git Bash — a native PowerShell wizard is also available:"
@@ -45,7 +47,7 @@ info "Checking prerequisites..."
 # Check and clean up stale update locks if previous install was interrupted.
 # pgrep is absent from Git Bash — without the guard below, a missing pgrep
 # makes the `!` test succeed and the lock gets deleted under a live update.
-for lock_candidate in "$HOME/.hermes/.hermes-update-in-progress.lock" "$HOME/.hermes/.hermes-update-in-progress"; do
+for lock_candidate in "$(sb_hermes_home)/.hermes-update-in-progress.lock" "$(sb_hermes_home)/.hermes-update-in-progress"; do
   if [ -f "$lock_candidate" ]; then
     if ! command -v pgrep >/dev/null 2>&1 \
        || ! pgrep -f "source_completion|hermes update" >/dev/null 2>&1; then
@@ -77,6 +79,12 @@ elif [ -x "$HOME/.local/bin/uv" ]; then
 elif [ -x "$HOME/.hermes/bin/uv" ]; then
   HAS_UV=true
   UV_CMD="$HOME/.hermes/bin/uv"
+elif [ -x "$(sb_hermes_home)/bin/uv" ]; then
+  HAS_UV=true
+  UV_CMD="$(sb_hermes_home)/bin/uv"
+elif [ -x "$(sb_hermes_home)/bin/uv.exe" ]; then
+  HAS_UV=true
+  UV_CMD="$(sb_hermes_home)/bin/uv.exe"
 elif [ -x "${LOCALAPPDATA:-$HOME/AppData/Local}/hermes/bin/uv.exe" ]; then
   HAS_UV=true
   UV_CMD="${LOCALAPPDATA:-$HOME/AppData/Local}/hermes/bin/uv.exe"
@@ -155,7 +163,7 @@ echo "[OK] Dependencies installed successfully."
 echo
 echo "[INFO] Initializing Second Brain templates..."
 TEMPLATES_DIR="$SCRIPT_DIR/templates"
-HERMES_MEMORIES_DIR="$HOME/.hermes/memories"
+HERMES_MEMORIES_DIR="$(sb_hermes_home)/memories"
 
 if [ -d "$TEMPLATES_DIR" ]; then
   mkdir -p "$HERMES_MEMORIES_DIR"
@@ -174,7 +182,7 @@ if [ -d "$TEMPLATES_DIR" ]; then
   echo "[INFO] Overwriting $HERMES_MEMORIES_DIR/USER.md with template..."
   cp "$TEMPLATES_DIR/USER.md" "$HERMES_MEMORIES_DIR/USER.md"
 
-  HERMES_ROOT_DIR="$HOME/.hermes"
+  HERMES_ROOT_DIR="$(sb_hermes_home)"
   if [ -f "$TEMPLATES_DIR/SOUL.md" ]; then
     if [ -f "$HERMES_ROOT_DIR/SOUL.md" ]; then
       echo "[INFO] Backing up existing SOUL.md..."
@@ -193,9 +201,9 @@ if [ -d "$TEMPLATES_DIR" ]; then
 fi
 
 # ── Auto-configure Vault & Directory Structure ───────────────────────────
-HERMES_ENV="$HOME/.hermes/.env"
+HERMES_ENV="$(sb_hermes_home)/.env"
 DEFAULT_VAULT="$(sb_default_vault)"
-mkdir -p "$HOME/.hermes"
+mkdir -p "$(sb_hermes_home)"
 
 if [ -f "$HERMES_ENV" ]; then
   if ! grep -q "OBSIDIAN_VAULT_DIR" "$HERMES_ENV"; then

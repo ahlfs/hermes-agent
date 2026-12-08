@@ -18,17 +18,23 @@ success() { echo -e "${GREEN}[OK]${NC} $1"; }
 warn()    { echo -e "${YELLOW}[WARN]${NC} $1"; }
 error()   { echo -e "${RED}[ERROR]${NC} $1" >&2; }
 
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+
+# Shared platform helpers (HERMES_HOME resolution, venv layout, .env parsing).
+# shellcheck source=./sb_platform.sh
+. "$SCRIPT_DIR/sb_platform.sh"
+
 # Load env variables
-HERMES_ENV="$HOME/.hermes/.env"
+HERMES_ENV="$(sb_hermes_home)/.env"
 if [ -f "$HERMES_ENV" ]; then
-  export $(grep -v '^#' "$HERMES_ENV" | grep -v '^\s*$' | xargs)
+  sb_load_env "$HERMES_ENV" || true
 else
   warn ".env file not found at $HERMES_ENV. Cloud sync might fail."
 fi
 
 GH_USER="${GITHUB_USERNAME:-}"
 GH_REPO="${GITHUB_REPO_SKILLS:-hermes-skills}"
-SKILLS_DIR="$HOME/.hermes/skills"
+SKILLS_DIR="$(sb_hermes_home)/skills"
 
 if [ -z "$GH_USER" ]; then
   info "GITHUB_USERNAME not set in .env. Skipping cloud sync."

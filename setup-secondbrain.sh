@@ -29,7 +29,11 @@ NC='\033[0m'
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
-mkdir -p "$HOME/.hermes" "$HOME/.local/bin"
+# Data dir. HERMES_HOME wins so this honours `install.ps1 -HermesHome D:\Hermes`
+# (and the gateway's own override) instead of writing to a second, dead copy.
+SB_HOME="${HERMES_HOME:-$HOME/.hermes}"
+
+mkdir -p "$SB_HOME" "$HOME/.local/bin"
 export PATH="$HOME/.local/bin:$PATH"
 
 echo ""
@@ -68,7 +72,7 @@ esac
 
 # ── Step 1: Clean Stale Locks ──────────────────────────────────────────────
 echo -e "${CYAN}[1/7]${NC} Memeriksa status sistem & membersihkan stale lock..."
-for lock in "$HOME/.hermes/.hermes-update-in-progress.lock" "$HOME/.hermes/.hermes-update-in-progress"; do
+for lock in "$SB_HOME/.hermes-update-in-progress.lock" "$SB_HOME/.hermes-update-in-progress"; do
     if [ -f "$lock" ]; then
         if ! pgrep -f "source_completion|hermes update" >/dev/null 2>&1; then
             echo -e "${YELLOW}⚠${NC} Membersihkan lock file lama: $lock"
@@ -138,13 +142,13 @@ if command -v node >/dev/null 2>&1; then
 fi
 
 if [ "$HAS_VALID_NODE" = false ]; then
-    echo -e "${CYAN}→${NC} Node.js belum ada (atau < v18). Mengunduh Node.js LTS mandiri ke ~/.hermes/node/..."
+    echo -e "${CYAN}→${NC} Node.js belum ada (atau < v18). Mengunduh Node.js LTS mandiri ke $SB_HOME/node/..."
     NODE_VER="22.14.0"
     ARCH=$(uname -m)
     NODE_ARCH="x64"
     [ "$ARCH" = "aarch64" ] || [ "$ARCH" = "arm64" ] && NODE_ARCH="arm64"
     OS=$(uname -s | tr '[:upper:]' '[:lower:]')
-    DEST="$HOME/.hermes/node"
+    DEST="$SB_HOME/node"
     mkdir -p "$DEST"
 
     TARBALL_XZ="node-v${NODE_VER}-${OS}-${NODE_ARCH}.tar.xz"

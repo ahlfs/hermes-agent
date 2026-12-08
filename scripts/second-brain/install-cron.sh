@@ -57,9 +57,9 @@ fi
 
 info "Setting up Hermes Cron Jobs..."
 
-# Hermes cron requires scripts to be in ~/.hermes/scripts/
+# Hermes cron requires scripts to be in $HERMES_HOME/scripts/
 # Create tiny wrapper scripts that call the real ones (avoids duplicates)
-HERMES_SCRIPTS_DIR="$HOME/.hermes/scripts"
+HERMES_SCRIPTS_DIR="$(sb_hermes_home)/scripts"
 mkdir -p "$HERMES_SCRIPTS_DIR"
 
 for script in "$SYNC_SCRIPT" "$SKILLS_SCRIPT" "$REFLECTION_SCRIPT"; do

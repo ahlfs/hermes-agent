@@ -28,7 +28,11 @@ param(
     [string]$VaultPath = '',
     [switch]$SkipVenv,
     [switch]$SkipCron,
-    [string]$Branch = 'main'
+    [string]$Branch = 'main',
+    # Hermes data dir. Defaults to $env:HERMES_HOME, then %LOCALAPPDATA%\hermes
+    # -- the same resolution scripts/install.ps1 uses. Pass -HermesHome 'D:\Hermes'
+    # to keep the checkout and all data on another drive.
+    [string]$HermesHome = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -49,7 +53,14 @@ if ($env:OS -ne 'Windows_NT') {
 }
 
 $repoUrl = 'https://github.com/ahlfs/hermes-agent.git'
-$target = Join-Path $HOME '.hermes\hermes-agent'
+
+if (-not $HermesHome) {
+    if ($env:HERMES_HOME) { $HermesHome = $env:HERMES_HOME }
+    elseif ($env:LOCALAPPDATA) { $HermesHome = Join-Path $env:LOCALAPPDATA 'hermes' }
+    else { $HermesHome = Join-Path $HOME '.hermes' }
+}
+$HermesHome = [System.IO.Path]::GetFullPath([System.Environment]::ExpandEnvironmentVariables($HermesHome))
+$target = Join-Path $HermesHome 'hermes-agent'
 
 Write-Host ''
 Write-Host '  +------------------------------------------------------------+' -ForegroundColor Cyan
@@ -66,7 +77,8 @@ if (-not $git) {
     exit 1
 }
 
-New-Item -ItemType Directory -Force -Path (Join-Path $HOME '.hermes') | Out-Null
+New-Item -ItemType Directory -Force -Path $HermesHome | Out-Null
+Write-Note "Hermes home: $HermesHome"
 
 if (Test-Path -LiteralPath (Join-Path $target '.git')) {
     Write-Note "Existing checkout found - updating $target"
@@ -89,7 +101,7 @@ if (-not (Test-Path -LiteralPath $setup)) {
     exit 1
 }
 
-$setupArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $setup, '-RepoPath', $target)
+$setupArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $setup, '-RepoPath', $target, '-HermesHome', $HermesHome)
 if ($VaultPath) { $setupArgs += @('-VaultPath', $VaultPath) }
 if ($SkipVenv) { $setupArgs += '-SkipVenv' }
 if ($SkipCron) { $setupArgs += '-SkipCron' }
