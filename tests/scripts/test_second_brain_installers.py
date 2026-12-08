@@ -282,9 +282,12 @@ def test_wizard_refreshes_path_so_the_next_steps_it_prints_actually_run(tmp_path
     # this wizard just registered would never fire.
     assert "hermes gateway install" in result.stdout, out
     # An absolute path that exists: the old step 4 was repo-relative, so it only
-    # worked from the checkout directory.
+    # worked from the checkout directory. The interpreter must be the resolved
+    # Git Bash, never bare `bash` -- on Windows that is the WSL relay.
     sync_script = REPO_ROOT / "scripts" / "second-brain" / "sync-second-brain.sh"
-    assert f'bash "{sync_script}"' in result.stdout, out
+    resolved_bash = shutil.which("bash")
+    assert f'& "{resolved_bash}" "{sync_script}"' in result.stdout, out
+    assert f'bash "{sync_script}"' not in result.stdout, out
 
 
 @pytest.mark.skipif(PWSH is None, reason="pwsh is required to run the PowerShell installer")
@@ -435,6 +438,105 @@ def test_wizard_leaves_env_alone_when_the_vault_did_not_change(tmp_path):
     assert second.returncode == 0, second.stdout + second.stderr
     assert (home / ".env").read_text(encoding="utf-8") == first_text
     assert not (home / ".env.backup").exists(), "nothing changed, so nothing to back up"
+
+
+# ── Git Bash vs the WSL launcher ─────────────────────────────────────────────
+def _run_wizard_with_env(
+    tmp_path: Path, hermes_home: Path, env_overrides: dict[str, str]
+) -> subprocess.CompletedProcess:
+    """Run the wizard with a caller-supplied PATH, so bash discovery is scripted."""
+    assert PWSH is not None  # guarded by the callers' skipif
+    (tmp_path / "home").mkdir(exist_ok=True)
+    bin_dir = tmp_path / "wizbin"
+    _write_exe(bin_dir / "hermes", "#!/bin/sh\nexit 0\n")
+    _write_exe(
+        hermes_home / "venv-second-brain" / "Scripts" / "python.exe",
+        "#!/bin/sh\nexit 0\n",
+    )
+    env = {
+        "HOME": str(tmp_path / "home"),
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "OS": "Windows_NT",
+        "POWERSHELL_TELEMETRY_OPTOUT": "1",
+        **env_overrides,
+    }
+    return subprocess.run(
+        [
+            PWSH, "-NoProfile", "-File", str(REPO_ROOT / "setup-secondbrain.ps1"),
+            "-RepoPath", str(REPO_ROOT),
+            "-HermesHome", str(hermes_home),
+            "-SkipVenv", "-SkipCron",
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env=env,
+        cwd=str(tmp_path),
+        timeout=180,
+    )
+
+
+@pytest.mark.skipif(PWSH is None, reason="pwsh is required to run the PowerShell wizard")
+def test_wizard_prints_git_bash_not_the_wsl_launcher(tmp_path):
+    """The sync step must name Git Bash, not the System32 relay called `bash`.
+
+    On Windows, `C:\\Windows\\System32\\bash.exe` is the WSL launcher and sits on
+    PATH ahead of Git. Running the wizard's own printed command there fails with
+    "WSL (10 - Relay) ERROR: ... execvpe(/bin/bash) failed" on a machine with no
+    distro, so the operator concludes the install is broken while Git Bash is
+    installed and working. The wizard must print the path it resolved.
+    """
+    hermes_home = tmp_path / "D Hermes"
+    lad = tmp_path / "lad"
+    git_bash = lad / "hermes" / "git" / "bin" / "bash.exe"
+    _write_exe(git_bash, "#!/bin/sh\nexit 0\n")
+    system32 = tmp_path / "wsl" / "System32"
+    wsl_relay = system32 / "bash.exe"
+    _write_exe(wsl_relay, "#!/bin/sh\nexit 0\n")
+
+    # The relay is the FIRST candidate, exactly as it is on a Windows PATH: the
+    # resolver must skip it rather than hand it to the operator.
+    result = _run_wizard_with_env(
+        tmp_path,
+        hermes_home,
+        {
+            "HERMES_GIT_BASH_PATH": str(wsl_relay),
+            "LOCALAPPDATA": str(lad),
+            "PATH": f"{tmp_path / 'wizbin'}:/usr/bin:/bin",
+        },
+    )
+    out = result.stdout + result.stderr
+    assert result.returncode == 0, out
+
+    sync_script = REPO_ROOT / "scripts" / "second-brain" / "sync-second-brain.sh"
+    assert f'& "{git_bash}" "{sync_script}"' in result.stdout, out
+    # The relay must never be what we tell the operator to run.
+    assert f'"{wsl_relay}"' not in result.stdout, out
+    assert f'bash "{sync_script}"' not in result.stdout, out
+    # ... and the trap must be named, not silently routed around.
+    assert "WSL launcher" in result.stdout, out
+
+
+@pytest.mark.skipif(PWSH is None, reason="pwsh is required to run the PowerShell wizard")
+def test_wizard_omits_the_sync_command_when_git_bash_is_absent(tmp_path):
+    """No Git Bash means no sync command -- print the install hint instead.
+
+    A printed command that cannot run is worse than none: the operator pastes it,
+    gets "command not found" (or the WSL relay error), and blames the install.
+    """
+    hermes_home = tmp_path / "D Hermes"
+    result = _run_wizard_with_env(
+        tmp_path, hermes_home, {"PATH": str(tmp_path / "wizbin")}
+    )
+    out = result.stdout + result.stderr
+    assert result.returncode == 0, out
+
+    sync_script = REPO_ROOT / "scripts" / "second-brain" / "sync-second-brain.sh"
+    assert "winget install --id Git.Git" in result.stdout, out
+    assert f'bash "{sync_script}"' not in result.stdout, out
+    # The script location is still reported, so it can be run once Git is there.
+    assert str(sync_script) in result.stdout, out
 
 
 @pytest.mark.windows_only

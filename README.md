@@ -342,6 +342,7 @@ Editing `<HermesHome>\.env` by hand works too, because the scripts re-read it on
   [Environment]::SetEnvironmentVariable('HF_HOME','D:\Hermes\cache\hf','User')
   ```
 - **Never uninstall Git for Windows.** The cron jobs are `.sh` files and need the bundled Git Bash.
+- **Never run a `.sh` script with a bare `bash`.** On Windows that name is the WSL launcher in `System32`, not Git Bash, so step 4 of the wizard and this guide quote the full Git Bash path — see [Troubleshooting](#bash-prints-wsl-10---relay-error--execvpebinbash-failed).
 - **Don't rename or move `D:\Hermes`** after install — `HERMES_HOME` and the PATH entry point at that exact path.
 - **Uninstall:** delete the install folder, remove the `HERMES_HOME` user variable, and delete the `Hermes_Gateway` scheduled task.
 - **Antivirus flags `uv.exe`?** That's a known false positive — see [Troubleshooting](#windows-defender-or-antivirus-flags-uvexe-as-malware).
@@ -498,6 +499,29 @@ D:\Hermes\bin\hermes.exe doctor
 ```
 
 The wizard now refreshes its own process PATH before printing the next steps, so it only prints `hermes doctor` when that command actually resolves, and falls back to the launcher path otherwise. If you saw the old message, re-download the installer.
+
+#### `bash` prints `WSL (10 - Relay) ERROR: ... execvpe(/bin/bash) failed`
+
+```
+PS D:\Hermes> bash scripts/second-brain/sync-second-brain.sh
+<3>WSL (10 - Relay) ERROR: CreateProcessCommon:818: execvpe(/bin/bash) failed: No such file or directory
+```
+
+That is not Git Bash. On Windows, `bash` on PATH is `C:\Windows\System32\bash.exe` — the WSL launcher, which needs an installed Linux distro and cannot open Windows paths. Git Bash sits one directory over and never gets a chance, so the failure reads as "the installer needs WSL" when nothing is missing.
+
+Run the interpreter by path. The wizard prints exactly this line as step 4; typing it yourself:
+
+```powershell
+& 'C:\Program Files\Git\bin\bash.exe' 'D:/Hermes/hermes-agent/scripts/second-brain/sync-second-brain.sh'
+```
+
+The path is machine-specific. `where.exe bash` shows the relay first; `HERMES_GIT_BASH_PATH` (written by the installer) holds the Git Bash the gateway will actually use:
+
+```powershell
+$env:HERMES_GIT_BASH_PATH
+```
+
+Two things keep this from recurring. Scheduled runs use `hermes cron` — the cron ticker resolves Git Bash on its own, so the nightly sync never hits this. Manual runs should quote the full path the wizard prints. The wizard now prints the resolved Git Bash path instead of a bare `bash`, and warns when it had to skip the WSL launcher; re-download the installer to get that.
 
 ---
 

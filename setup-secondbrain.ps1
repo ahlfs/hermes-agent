@@ -125,6 +125,72 @@ function Resolve-Python {
     return $null
 }
 
+function Join-PathParts {
+    # PS 5.1's Join-Path takes two paths only, and a literal 'a\b\c' segment does
+    # not work off-Windows. Nesting keeps one code path on both hosts.
+    param([string]$Root, [string[]]$Parts)
+    $path = $Root
+    foreach ($part in $Parts) { $path = Join-Path $path $part }
+    return $path
+}
+
+function Test-WslBashRelay {
+    # %WINDIR%\System32\bash.exe is the WSL launcher, not Git Bash: it needs an
+    # installed distro and cannot open Windows paths. It also sits on PATH ahead of
+    # Git, so a bare `bash script.sh` dies with
+    # "WSL (10 - Relay) ERROR: ... execvpe(/bin/bash) failed" on a machine with no
+    # distro -- which reads as a broken install when Git Bash is right there.
+    param([string]$Path)
+    $leaf = Split-Path -Leaf $Path
+    $parent = Split-Path -Leaf (Split-Path -Parent $Path)
+    return ($leaf -ieq 'bash.exe') -and ($parent -ieq 'System32')
+}
+
+function Resolve-GitBash {
+    # Same order as tools/environments/local.py:_windows_bash_candidates, so the
+    # command this wizard prints resolves the same interpreter the cron ticker uses:
+    # HERMES_GIT_BASH_PATH, the installer's portable Git, known Git-for-Windows
+    # locations, then PATH -- with every WSL relay rejected.
+    #
+    # Returns Path plus the relays it had to skip, so the caller can name the trap
+    # instead of silently routing around it.
+    param([string]$HermesHome)
+    $candidates = New-Object System.Collections.Generic.List[string]
+    if ($env:HERMES_GIT_BASH_PATH) { $candidates.Add($env:HERMES_GIT_BASH_PATH) }
+    $roots = New-Object System.Collections.Generic.List[string]
+    if ($env:LOCALAPPDATA) {
+        $roots.Add((Join-PathParts $env:LOCALAPPDATA @('hermes', 'git', 'bin')))
+        $roots.Add((Join-PathParts $env:LOCALAPPDATA @('hermes', 'git', 'usr', 'bin')))
+        $roots.Add((Join-PathParts $env:LOCALAPPDATA @('Programs', 'Git', 'bin')))
+    }
+    if ($HermesHome) {
+        $roots.Add((Join-PathParts $HermesHome @('git', 'bin')))
+    }
+    if ($env:ProgramFiles) {
+        $roots.Add((Join-PathParts $env:ProgramFiles @('Git', 'bin')))
+    }
+    if (${env:ProgramFiles(x86)}) {
+        $roots.Add((Join-PathParts ${env:ProgramFiles(x86)} @('Git', 'bin')))
+    }
+    foreach ($root in $roots) { $candidates.Add((Join-Path $root 'bash.exe')) }
+    foreach ($cmd in @(Get-Command bash -All -ErrorAction SilentlyContinue)) {
+        $path = if ($cmd.Source) { $cmd.Source } else { $cmd.Path }
+        if ($path) { $candidates.Add($path) }
+    }
+    $skippedRelay = New-Object System.Collections.Generic.List[string]
+    foreach ($candidate in $candidates) {
+        if (-not $candidate) { continue }
+        if (Test-WslBashRelay $candidate) {
+            $skippedRelay.Add($candidate)
+            continue
+        }
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+            return [pscustomobject]@{ Path = $candidate; SkippedRelay = $skippedRelay }
+        }
+    }
+    return [pscustomobject]@{ Path = $null; SkippedRelay = $skippedRelay }
+}
+
 function Resolve-HermesHome {
     # Same resolution order as the official installer and hermes_constants:
     # explicit -HermesHome > HERMES_HOME > %LOCALAPPDATA%\hermes > ~\.hermes.
@@ -272,13 +338,16 @@ if (-not $gitCmd) {
     Write-Ok "git: $($gitCmd.Source)"
 }
 
-# Git Bash is the interpreter Hermes uses for .sh cron scripts. The official
-# installer records it in HERMES_GIT_BASH_PATH; report what the gateway will use.
-$bashCmd = Get-Command bash -ErrorAction SilentlyContinue
-if ($bashCmd) {
-    Write-Ok "bash: $($bashCmd.Source)"
-} elseif ($env:HERMES_GIT_BASH_PATH -and (Test-Path -LiteralPath $env:HERMES_GIT_BASH_PATH)) {
-    Write-Ok "bash: $env:HERMES_GIT_BASH_PATH (via HERMES_GIT_BASH_PATH)"
+# Git Bash is the interpreter Hermes uses for .sh cron scripts. Report the one the
+# gateway will actually pick, and call out a WSL launcher shadowing it on PATH --
+# a bare `bash` there is not Git Bash and cannot run the pipeline.
+$gitBash = Resolve-GitBash -HermesHome $hermesHome
+if ($gitBash.Path) {
+    Write-Ok "bash (Git Bash): $($gitBash.Path)"
+    if ($gitBash.SkippedRelay.Count -gt 0) {
+        Write-Warn "Skipped the WSL launcher: $($gitBash.SkippedRelay[0])"
+        Write-Note 'A bare bash runs that relay and fails on Windows paths. Use the path above.'
+    }
 } else {
     Write-Warn 'Git Bash not found. Cron jobs need it to run the .sh pipeline.'
     Write-Note 'Install with: winget install --id Git.Git   (then re-run this wizard)'
@@ -659,7 +728,15 @@ if ($hermesCmd) {
     Write-Host "    Open a NEW terminal and run: hermes doctor"
     Write-Host "    Launcher: $(Join-Path $hermesHome 'bin\hermes.exe')"
 }
-Write-Host "    4. bash `"$sbSync`"   # first manual sync"
+if ($gitBash.Path) {
+    # Bare `bash` resolves to the WSL relay on many Windows machines; the printed
+    # command must be the interpreter the cron ticker itself will use.
+    Write-Host "    4. & `"$($gitBash.Path)`" `"$sbSync`"   # first manual sync"
+} else {
+    Write-Warn 'Step 4 needs Git Bash, which is not installed yet.'
+    Write-Host '    Install it, then run the sync once: winget install --id Git.Git'
+    Write-Host "    Script: $sbSync"
+}
 Write-Host ''
 Write-Host "  Vault: $vault"
 Write-Host "  Drop audio in 01-Audio/ and documents in 02-Documents/, then sync."

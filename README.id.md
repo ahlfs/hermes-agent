@@ -315,6 +315,7 @@ Mengedit `<HermesHome>\.env` secara manual juga bisa, karena script membacanya u
   [Environment]::SetEnvironmentVariable('HF_HOME','D:\Hermes\cache\hf','User')
   ```
 - **Jangan uninstall Git for Windows.** Cron job adalah file `.sh` dan butuh Git Bash bawaannya.
+- **Jangan pernah menjalankan script `.sh` dengan `bash` polos.** Di Windows nama itu menunjuk ke launcher WSL di `System32`, bukan Git Bash, jadi langkah 4 wizard dan Langkah 9 di bawah mengutip path Git Bash lengkap — lihat [Troubleshooting](#bash-mencetak-wsl-10---relay-error--execvpebinbash-failed).
 - **Jangan rename atau pindahkan `D:\Hermes`** setelah install — `HERMES_HOME` dan entri PATH menunjuk path persis itu.
 - **Uninstall:** hapus folder instalasi, hapus variabel user `HERMES_HOME`, dan hapus scheduled task `Hermes_Gateway`.
 - **Antivirus menandai `uv.exe`?** Itu false positive yang sudah dikenal — lihat [Troubleshooting](#windows-defender-atau-antivirus-menandai-uvexe-sebagai-malware).
@@ -429,6 +430,29 @@ D:\Hermes\bin\hermes.exe doctor
 ```
 
 Wizard sekarang me-refresh PATH prosesnya sendiri sebelum mencetak langkah berikutnya, jadi `hermes doctor` hanya dicetak kalau perintah itu benar-benar bisa dijalankan; kalau tidak, ia menampilkan path launcher-nya. Kalau Anda melihat pesan versi lama, unduh ulang installer-nya.
+
+#### `bash` mencetak `WSL (10 - Relay) ERROR: ... execvpe(/bin/bash) failed`
+
+```
+PS D:\Hermes> bash scripts/second-brain/sync-second-brain.sh
+<3>WSL (10 - Relay) ERROR: CreateProcessCommon:818: execvpe(/bin/bash) failed: No such file or directory
+```
+
+Itu bukan Git Bash. Di Windows, `bash` pada PATH adalah `C:\Windows\System32\bash.exe` — launcher WSL, yang butuh distro Linux terpasang dan tidak bisa membuka path Windows. Git Bash ada satu folder di sebelahnya dan tidak pernah kebagian giliran, sehingga errornya terbaca seolah "installer ini butuh WSL" padahal tidak ada yang kurang.
+
+Jalankan interpreter-nya dengan path lengkap. Wizard mencetak persis baris ini sebagai langkah 4; kalau mengetik sendiri:
+
+```powershell
+& 'C:\Program Files\Git\bin\bash.exe' 'D:/Hermes/hermes-agent/scripts/second-brain/sync-second-brain.sh'
+```
+
+Path-nya berbeda per mesin. `where.exe bash` menampilkan relay lebih dulu; `HERMES_GIT_BASH_PATH` (ditulis installer) menyimpan Git Bash yang benar-benar dipakai gateway:
+
+```powershell
+$env:HERMES_GIT_BASH_PATH
+```
+
+Ada dua hal yang membuat ini tidak terulang. Sync terjadwal memakai `hermes cron` — cron ticker me-resolve Git Bash sendiri, jadi sync malam tidak pernah kena ini. Sync manual harus mengutip path lengkap yang dicetak wizard. Wizard sekarang mencetak path Git Bash hasil resolve, bukan `bash` polos, dan memberi peringatan kalau ia harus melewati launcher WSL; unduh ulang installer untuk mendapatkannya.
 
 ---
 
