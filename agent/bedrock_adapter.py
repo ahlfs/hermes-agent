@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import re
+import threading
 import time
 import traceback
 from contextlib import suppress
@@ -21,6 +22,11 @@ from urllib.parse import urlparse
 import httpx
 
 logger = logging.getLogger(__name__)
+
+# Hard ceiling for the implicit AWS credential probe. A real IMDS answer arrives in
+# milliseconds; anything slower is a blackholed link-local route, and provider resolution
+# must never wait on it (see _boto3_chain_has_credentials).
+_METADATA_PROBE_TIMEOUT_S = 2.5
 
 # boto3 is not in the [all] extras; lazy_deps installs it on demand.
 try:
@@ -285,13 +291,32 @@ _AWS_AUTH_ENV_CHAIN: Tuple[Tuple[str, ...], ...] = (
 
 
 def _boto3_chain_has_credentials() -> bool:
-    """True if boto3's default chain resolves credentials (IMDS, task role, ...)."""
-    with suppress(Exception):
-        import botocore.session
-        credentials = botocore.session.get_session().get_credentials()
-        resolved = credentials.get_frozen_credentials() if credentials is not None else None
-        return bool(resolved and resolved.access_key)
-    return False
+    """True if boto3's default chain resolves credentials (IMDS, task role, ...).
+
+    Bounded on purpose. When nothing local resolves, the chain probes the EC2 metadata
+    endpoint (169.254.169.254), and a host that drops link-local traffic — Windows behind a
+    proxy, a firewalled VPC, a laptop on a locked-down network — holds each SYN until the
+    retry budget runs out. Provider *resolution* calls this (auth.resolve_provider rung 8)
+    and the setup summary calls resolution, so an unbounded probe freezes the CLI right
+    after "Previous config backed up to:" with no output and no prompt. A real IMDS answer
+    takes milliseconds; past the bound the honest answer is "no usable AWS credentials".
+    """
+    if os.environ.get("AWS_EC2_METADATA_DISABLED", "").strip().lower() in ("1", "true", "yes"):
+        return False
+    resolved: List[bool] = []
+
+    def _probe() -> None:
+        with suppress(Exception):
+            import botocore.session
+            credentials = botocore.session.get_session().get_credentials()
+            frozen = credentials.get_frozen_credentials() if credentials is not None else None
+            resolved.append(bool(frozen and frozen.access_key))
+
+    # Daemon thread: a stuck probe must never hold interpreter exit open.
+    probe = threading.Thread(target=_probe, name="bedrock-credential-probe", daemon=True)
+    probe.start()
+    probe.join(_METADATA_PROBE_TIMEOUT_S)
+    return bool(resolved and resolved[0])
 
 
 def resolve_aws_auth_env_var(env: Optional[Dict[str, str]] = None) -> Optional[str]:
@@ -309,8 +334,11 @@ def has_aws_credentials(env: Optional[Dict[str, str]] = None) -> bool:
     This two-tier approach mirrors the pattern from OpenClaw PR #62673: cloud environments (EC2, ECS,
     Lambda) provide credentials via instance metadata, not environment variables. The env-var check is a
     fast path for local development; the boto3 fallback covers all cloud deployments.
+
+    The probe runs once: ``resolve_aws_auth_env_var`` already falls back to the same boto3 chain, so
+    asking it and then re-probing doubled the (bounded) metadata wait for nothing.
     """
-    return resolve_aws_auth_env_var(env) is not None or _boto3_chain_has_credentials()
+    return resolve_aws_auth_env_var(env) is not None
 
 
 def resolve_bedrock_region(env: Optional[Dict[str, str]] = None) -> str:

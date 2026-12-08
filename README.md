@@ -523,6 +523,36 @@ $env:HERMES_GIT_BASH_PATH
 
 Two things keep this from recurring. Scheduled runs use `hermes cron` — the cron ticker resolves Git Bash on its own, so the nightly sync never hits this. Manual runs should quote the full path the wizard prints. The wizard now prints the resolved Git Bash path instead of a bare `bash`, and warns when it had to skip the WSL launcher; re-download the installer to get that.
 
+#### Setup looks frozen right after `Previous config backed up to:`
+
+```
+  Previous config backed up to: D:\Hermes\backups\config\config.yaml.pre-setup.20261208-105253
+  If setup changed a value you customized, restore it with:
+    cp D:\Hermes\backups\... D:\Hermes\config.yaml
+```
+
+Nothing is being downloaded and no prompt is waiting for you. `config.yaml` was already written to disk *before* that message; the only thing left is the completion summary, which starts by asking "is any inference provider configured?" — and when the answer is no, that question falls through to AWS Bedrock, whose boto3 credential chain probes the EC2 metadata endpoint `169.254.169.254`. A host that silently drops link-local traffic (a corporate proxy, a locked-down firewall, some VPN clients) holds each attempt until the retry budget expires, so the wizard sits there with no output and no error.
+
+Three ways out, cheapest first:
+
+```powershell
+# 1. It is bounded now (2.5s) — just press Enter; the summary follows.
+# 2. Skip the probe entirely for this run:
+$env:AWS_EC2_METADATA_DISABLED = "true"
+# 3. Or stop guessing and ask the process what it is doing (use the python.exe PID
+#    from Get-Process python):
+pip install py-spy
+py-spy dump --pid 17396
+```
+
+Ctrl+C is safe at that point — the config is saved. Then finish the one step the summary was about to warn you about:
+
+```powershell
+hermes model
+```
+
+`hermes doctor` confirms the result afterwards.
+
 ---
 
 

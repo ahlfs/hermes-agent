@@ -2,6 +2,8 @@
 resolved through the module object so test patches on ``hermes_cli.setup.<name>`` take effect."""
 
 import logging
+import sys
+
 from tools import tool_backend_helpers
 from hermes_cli import nous_subscription
 
@@ -45,9 +47,24 @@ _EDIT_WIZARD_ROWS = (
 _EDIT_CONFIG_ROWS = (
     ("hermes config", "         View current settings"), ("hermes config edit", "    Open config in your editor"),
     ("hermes config set <key> <value>", ""))
-_READY_ROWS = (
-    ("hermes", "              Start chatting"), ("hermes gateway", "      Start messaging gateway"),
-    ("hermes doctor", "       Check for issues"))
+
+
+def _is_windows() -> bool:
+    return sys.platform == "win32"
+
+
+def _ready_rows(is_windows: bool = False) -> tuple:
+    """Ready-to-run commands. On Windows a bare `hermes gateway` runs in the foreground and dies
+    with the window, so the `install` verb (Scheduled Task) is the one that keeps cron firing."""
+    gateway = "hermes gateway install" if is_windows else "hermes gateway"
+    return (
+        ("hermes", "              Start chatting"), (gateway, "      Start messaging gateway"),
+        ("hermes doctor", "       Check for issues"))
+
+
+def _editor_command(is_windows: bool = False) -> str:
+    """`nano` ships with Git Bash but is not on a Windows PATH by default."""
+    return "notepad" if is_windows else "nano"
 
 
 def _voice_provider_status(kind: str, provider: str, rows: dict, default: tuple) -> tuple:
@@ -262,12 +279,13 @@ def _print_setup_summary(config: dict, hermes_home):
     print()
     _print_cmd_rows(_EDIT_CONFIG_ROWS)
     print("                          Set a specific value\n\n   Or edit the files directly:")
+    editor = _editor_command(_is_windows())
     for path in (_setup.get_config_path(), _setup.get_env_path()):
-        print(f"   {_setup.color(f'nano {path}', _setup.Colors.DIM)}")
+        print(f"   {_setup.color(f'{editor} {path}', _setup.Colors.DIM)}")
     print()
 
     _print_section_header("🚀 Ready to go!")
-    _print_cmd_rows(_READY_ROWS)
+    _print_cmd_rows(_ready_rows(_is_windows()))
     print()
 
 

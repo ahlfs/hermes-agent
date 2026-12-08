@@ -454,6 +454,36 @@ $env:HERMES_GIT_BASH_PATH
 
 Ada dua hal yang membuat ini tidak terulang. Sync terjadwal memakai `hermes cron` — cron ticker me-resolve Git Bash sendiri, jadi sync malam tidak pernah kena ini. Sync manual harus mengutip path lengkap yang dicetak wizard. Wizard sekarang mencetak path Git Bash hasil resolve, bukan `bash` polos, dan memberi peringatan kalau ia harus melewati launcher WSL; unduh ulang installer untuk mendapatkannya.
 
+#### Setup terlihat macet tepat setelah `Previous config backed up to:`
+
+```
+  Previous config backed up to: D:\Hermes\backups\config\config.yaml.pre-setup.20261208-105253
+  If setup changed a value you customized, restore it with:
+    cp D:\Hermes\backups\... D:\Hermes\config.yaml
+```
+
+Tidak ada yang sedang diunduh dan tidak ada prompt yang menunggu jawaban. `config.yaml` sudah ditulis ke disk *sebelum* pesan itu; yang tersisa hanya ringkasan penutup, yang diawali pertanyaan "apakah ada inference provider terkonfigurasi?" — dan kalau jawabannya belum ada, pertanyaan itu jatuh ke AWS Bedrock, yang rantai kredensial boto3-nya memeriksa endpoint metadata EC2 `169.254.169.254`. Host yang membuang trafik link-local secara diam-diam (proxy kantor, firewall ketat, sebagian klien VPN) menahan setiap percobaan sampai jatah retry habis, jadi wizard duduk diam tanpa output dan tanpa error.
+
+Tiga jalan keluar, dari yang paling murah:
+
+```powershell
+# 1. Sekarang sudah dibatasi (2,5 detik) — cukup tekan Enter; ringkasan menyusul.
+# 2. Lewati probe itu untuk sesi ini:
+$env:AWS_EC2_METADATA_DISABLED = "true"
+# 3. Atau berhenti menebak dan tanya langsung ke prosesnya (pakai PID python.exe
+#    dari Get-Process python):
+pip install py-spy
+py-spy dump --pid 17396
+```
+
+Ctrl+C aman di titik itu — config sudah tersimpan. Lalu selesaikan satu langkah yang tadi akan diperingatkan ringkasan:
+
+```powershell
+hermes model
+```
+
+`hermes doctor` memastikan hasilnya setelahnya.
+
 ---
 
 Silakan laporkan masalah (issues) di GitHub jika Anda menemukan bug.
