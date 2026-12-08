@@ -34,3 +34,7 @@ The sync script handles 5 main passes: (1) audio transcription, (2) document par
 - **Port 8900** is strictly reserved for important system services.
 
 If you need to start a development server, test a project, or do a cross-check, and you detect that any of these ports are in use, **DO NOT kill the process**. Instead, you MUST automatically switch to an alternate port (e.g., 3001, 3002, 8080) for your testing to avoid crashing the user's main interfaces.
+
+## Workspace Environment
+<!-- ENVIRONMENT_START -->
+<!-- ENVIRONMENT_END -->

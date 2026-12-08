@@ -23,6 +23,19 @@ echo -e "${CYAN}║     🧠 Hermes Agent — Second Brain Edition Quick Setup  
 echo -e "${CYAN}╚═════════════════════════════════════════════════════════════════╝${NC}"
 echo ""
 
+# Windows has a native installer; Git Bash would work but PowerShell is the
+# supported path there (and the only one that can provision Git Bash itself).
+case "$(uname -s 2>/dev/null || echo unknown)" in
+    MINGW*|MSYS*|CYGWIN*)
+        echo -e "${YELLOW}→${NC} Terdeteksi Windows. Gunakan installer native PowerShell:"
+        echo ""
+        echo "    irm https://raw.githubusercontent.com/ahlfs/hermes-agent/main/install-secondbrain.ps1 | iex"
+        echo ""
+        echo "   (Skrip bash ini tetap bisa dipakai di Git Bash — lanjut dalam 3 detik, Ctrl+C untuk batal.)"
+        sleep 3
+        ;;
+esac
+
 # Ensure git is available
 if ! command -v git >/dev/null 2>&1; then
     echo -e "${YELLOW}→${NC} git tidak ditemukan. Mencoba memasang git..."

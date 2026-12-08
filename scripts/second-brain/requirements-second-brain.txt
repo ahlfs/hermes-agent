@@ -1,7 +1,10 @@
 # Second Brain — Python dependencies
 # Install into an isolated venv:
-#   python3 -m venv ~/.hermes/venv-second-brain
-#   ~/.hermes/venv-second-brain/bin/pip install -r requirements-second-brain.txt
+#   Linux/macOS: python3 -m venv ~/.hermes/venv-second-brain
+#                ~/.hermes/venv-second-brain/bin/pip install -r requirements-second-brain.txt
+#   Windows:     python -m venv "$env:USERPROFILE\.hermes\venv-second-brain"
+#                & "$env:USERPROFILE\.hermes\venv-second-brain\Scripts\pip.exe" install -r requirements-second-brain.txt
+# or just run scripts/second-brain/setup-venv.sh (POSIX) / setup-secondbrain.ps1 (Windows).
 
 # Audio transcription (Pass 1)
 faster-whisper>=1.1.0

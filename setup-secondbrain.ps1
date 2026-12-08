@@ -1,0 +1,522 @@
+<#
+.SYNOPSIS
+    Hermes Agent - Second Brain Edition (native Windows setup wizard).
+
+.DESCRIPTION
+    Windows counterpart of ./setup-secondbrain.sh. Requires no WSL.
+
+    What it does:
+      1. Locates the Hermes CLI (PATH, %LOCALAPPDATA%\hermes\bin, venv\Scripts).
+      2. Creates the isolated Second Brain venv with the Windows layout
+         (%USERPROFILE%\.hermes\venv-second-brain\Scripts\python.exe).
+      3. Installs requirements-second-brain.txt (faster-whisper, pypdf, OCR).
+      4. Installs MEMORY.md / USER.md / SOUL.md templates and injects the
+         detected Windows environment into MEMORY.md.
+      5. Builds the Obsidian vault structure and writes OBSIDIAN_VAULT_DIR to
+         %USERPROFILE%\.hermes\.env (forward slashes: C:/Users/...).
+      6. Registers the three cron jobs through `hermes cron`. The .sh pipeline
+         runs under Git Bash, which the official Hermes installer provisions.
+
+.PARAMETER VaultPath
+    Vault directory. Default: %USERPROFILE%\obsidian\memo
+
+.PARAMETER SkipVenv
+    Reuse the existing venv without reinstalling requirements.
+
+.PARAMETER SkipCron
+    Build the environment only; skip cron job registration.
+
+.PARAMETER RepoPath
+    Path to the hermes-agent checkout. Default: the folder containing this script.
+
+.EXAMPLE
+    powershell -ExecutionPolicy Bypass -File .\setup-secondbrain.ps1
+
+.EXAMPLE
+    .\setup-secondbrain.ps1 -VaultPath 'D:\Brain\vault' -SkipCron
+#>
+#Requires -Version 5.1
+[CmdletBinding()]
+param(
+    [string]$VaultPath = '',
+    [switch]$SkipVenv,
+    [switch]$SkipCron,
+    [string]$RepoPath = ''
+)
+
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version 2.0
+
+# ── Output helpers ────────────────────────────────────────────────────────
+function Write-Step { param([string]$Text) Write-Host ''; Write-Host "[$Text]" -ForegroundColor Cyan }
+function Write-Ok   { param([string]$Text) Write-Host "  OK    $Text" -ForegroundColor Green }
+function Write-Note { param([string]$Text) Write-Host "  -->   $Text" -ForegroundColor Cyan }
+function Write-Warn { param([string]$Text) Write-Host "  WARN  $Text" -ForegroundColor Yellow }
+function Write-Fail { param([string]$Text) Write-Host "  FAIL  $Text" -ForegroundColor Red }
+
+function Write-TextFile {
+    param([string]$Path, [string]$Content)
+    $dir = Split-Path -Parent $Path
+    if ($dir -and -not (Test-Path -LiteralPath $dir)) {
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    }
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($Path, $Content, $utf8NoBom)
+}
+
+function Read-TextFileUtf8 {
+    param([string]$Path)
+    return [System.IO.File]::ReadAllText($Path, [System.Text.Encoding]::UTF8)
+}
+
+# ── Locators ──────────────────────────────────────────────────────────────
+function Resolve-HermesCli {
+    $candidates = New-Object System.Collections.Generic.List[string]
+    $cmd = Get-Command hermes -ErrorAction SilentlyContinue
+    if ($cmd) { $candidates.Add($cmd.Source) | Out-Null }
+    if ($env:LOCALAPPDATA) {
+        $candidates.Add((Join-Path $env:LOCALAPPDATA 'hermes\bin\hermes.exe')) | Out-Null
+    }
+    $candidates.Add((Join-Path $HOME '.hermes\hermes-agent\venv\Scripts\hermes.exe')) | Out-Null
+    $candidates.Add((Join-Path $HOME '.hermes\hermes-agent\.venv\Scripts\hermes.exe')) | Out-Null
+    foreach ($c in $candidates) {
+        if ($c -and (Test-Path -LiteralPath $c -PathType Leaf)) { return $c }
+    }
+    return $null
+}
+
+function Resolve-UV {
+    $cmd = Get-Command uv -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    if ($env:LOCALAPPDATA) {
+        $p = Join-Path $env:LOCALAPPDATA 'hermes\bin\uv.exe'
+        if (Test-Path -LiteralPath $p -PathType Leaf) { return $p }
+    }
+    $p = Join-Path $HOME '.cargo\bin\uv.exe'
+    if (Test-Path -LiteralPath $p -PathType Leaf) { return $p }
+    return $null
+}
+
+function Resolve-Python {
+    foreach ($name in @('python', 'python3')) {
+        $cmd = Get-Command $name -ErrorAction SilentlyContinue
+        if ($cmd) { return @{ File = $cmd.Source; Pre = @() } }
+    }
+    $py = Get-Command py -ErrorAction SilentlyContinue
+    if ($py) { return @{ File = $py.Source; Pre = @('-3') } }
+    return $null
+}
+
+function Invoke-Native {
+    param(
+        [Parameter(Mandatory = $true)][string]$File,
+        [string[]]$Arguments = @(),
+        [switch]$AllowFail
+    )
+    & $File @Arguments
+    $code = $LASTEXITCODE
+    if ($null -eq $code) { $code = 0 }
+    if ($code -ne 0 -and -not $AllowFail) {
+        throw "Command failed with exit code $code : $File $($Arguments -join ' ')"
+    }
+    return $code
+}
+
+# ── Banner ────────────────────────────────────────────────────────────────
+Write-Host ''
+Write-Host '  +-------------------------------------------------------------+' -ForegroundColor Cyan
+Write-Host '  |   Hermes Agent - Second Brain Edition (Windows wizard)      |' -ForegroundColor Cyan
+Write-Host '  +-------------------------------------------------------------+' -ForegroundColor Cyan
+Write-Host ''
+Write-Note "Windows $([System.Environment]::OSVersion.Version) / PowerShell $($PSVersionTable.PSVersion)"
+Write-Note "User home: $HOME"
+
+# ── 1. Repository + Hermes CLI ────────────────────────────────────────────
+Write-Step '1/7  Repository & Hermes CLI'
+
+if (-not $RepoPath) {
+    if ($PSScriptRoot) {
+        $RepoPath = $PSScriptRoot
+    } else {
+        $RepoPath = Join-Path $HOME '.hermes\hermes-agent'
+    }
+}
+$RepoPath = (Resolve-Path -LiteralPath $RepoPath).Path
+$templatesDir = Join-Path $RepoPath 'scripts\second-brain\templates'
+$requirements = Join-Path $RepoPath 'scripts\second-brain\requirements-second-brain.txt'
+$sbDir = Join-Path $RepoPath 'scripts\second-brain'
+
+if (-not (Test-Path -LiteralPath $requirements)) {
+    Write-Fail "requirements-second-brain.txt not found under $sbDir"
+    Write-Fail 'Run this script from the hermes-agent repository root.'
+    exit 1
+}
+Write-Ok "Repository: $RepoPath"
+
+$hermes = Resolve-HermesCli
+if (-not $hermes) {
+    Write-Fail 'hermes CLI not found.'
+    Write-Fail 'Install the Hermes core first, then re-run this wizard:'
+    Write-Host '    iex (irm https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.ps1)' -ForegroundColor Yellow
+    exit 1
+}
+Write-Ok "Hermes CLI: $hermes"
+
+$gitCmd = Get-Command git -ErrorAction SilentlyContinue
+if (-not $gitCmd) {
+    Write-Warn 'git not found - vault backup to GitHub will be disabled.'
+    Write-Note 'Install with: winget install --id Git.Git'
+} else {
+    Write-Ok "git: $($gitCmd.Source)"
+}
+
+# Git Bash is the interpreter Hermes uses for .sh cron scripts. The official
+# installer records it in HERMES_GIT_BASH_PATH; report what the gateway will use.
+$bashCmd = Get-Command bash -ErrorAction SilentlyContinue
+if ($bashCmd) {
+    Write-Ok "bash: $($bashCmd.Source)"
+} elseif ($env:HERMES_GIT_BASH_PATH -and (Test-Path -LiteralPath $env:HERMES_GIT_BASH_PATH)) {
+    Write-Ok "bash: $env:HERMES_GIT_BASH_PATH (via HERMES_GIT_BASH_PATH)"
+} else {
+    Write-Warn 'Git Bash not found. Cron jobs need it to run the .sh pipeline.'
+    Write-Note 'Install with: winget install --id Git.Git   (then re-run this wizard)'
+}
+
+# ── 2. Virtual environment ────────────────────────────────────────────────
+Write-Step '2/7  Second Brain virtual environment'
+
+$venvDir = Join-Path $HOME '.hermes\venv-second-brain'
+$venvPython = Join-Path $venvDir 'Scripts\python.exe'
+
+if ($SkipVenv) {
+    if (-not (Test-Path -LiteralPath $venvPython)) {
+        Write-Fail "-SkipVenv was passed but $venvPython does not exist."
+        exit 1
+    }
+    Write-Note "Reusing venv: $venvDir"
+} else {
+    $uv = Resolve-UV
+    if (-not (Test-Path -LiteralPath $venvPython)) {
+        if ($uv) {
+            Write-Note "Creating venv with uv: $venvDir"
+            Invoke-Native -File $uv -Arguments @('venv', $venvDir) | Out-Null
+        } else {
+            $py = Resolve-Python
+            if (-not $py) {
+                Write-Fail 'No Python interpreter and no uv found.'
+                Write-Note 'Install one of:'
+                Write-Host '    winget install --id Python.Python.3.12' -ForegroundColor Yellow
+                Write-Host '    winget install --id astral-sh.uv' -ForegroundColor Yellow
+                exit 1
+            }
+            Write-Note "Creating venv with $($py.File): $venvDir"
+            $venvArgs = @()
+            $venvArgs += $py.Pre
+            $venvArgs += @('-m', 'venv', $venvDir)
+            Invoke-Native -File $py.File -Arguments $venvArgs | Out-Null
+        }
+    } else {
+        Write-Note "Existing venv found, refreshing dependencies: $venvDir"
+    }
+
+    if (-not (Test-Path -LiteralPath $venvPython)) {
+        Write-Fail "venv creation did not produce $venvPython"
+        Write-Fail 'If python came from the Microsoft Store, install the python.org build instead.'
+        exit 1
+    }
+    Write-Ok "Interpreter: $venvPython"
+
+    if ($uv) {
+        Write-Note 'Installing requirements with uv pip...'
+        Invoke-Native -File $uv -Arguments @('pip', 'install', '-r', $requirements, '--python', $venvPython) | Out-Null
+    } else {
+        Write-Note 'Installing requirements with pip...'
+        Invoke-Native -File $venvPython -Arguments @('-m', 'pip', 'install', '--upgrade', 'pip', '--quiet') -AllowFail | Out-Null
+        Invoke-Native -File $venvPython -Arguments @('-m', 'pip', 'install', '-r', $requirements) | Out-Null
+    }
+    Write-Ok 'Python dependencies installed.'
+}
+
+# Import smoke test: catches a broken wheel/Avx mismatch now instead of at 12h cron.
+Write-Note 'Verifying imports (faster_whisper, pypdf, PIL)...'
+$probe = & $venvPython -c "import faster_whisper, pypdf, PIL; print('IMPORTS_OK')" 2>&1
+if ($LASTEXITCODE -ne 0 -or ($probe -notcontains 'IMPORTS_OK' -and "$probe" -notmatch 'IMPORTS_OK')) {
+    Write-Warn 'Import smoke test failed:'
+    Write-Host "    $probe" -ForegroundColor DarkYellow
+    Write-Note 'Audio transcription / OCR may not work. Re-run without -SkipVenv to reinstall.'
+} else {
+    Write-Ok 'Imports OK.'
+}
+
+# ── 3. Memory templates ───────────────────────────────────────────────────
+Write-Step '3/7  Memory templates'
+
+$hermesHome = Join-Path $HOME '.hermes'
+$memDir = Join-Path $hermesHome 'memories'
+New-Item -ItemType Directory -Force -Path $memDir | Out-Null
+
+function Install-Template {
+    param([string]$Source, [string]$Destination)
+    if (-not (Test-Path -LiteralPath $Source)) { return $false }
+    if (Test-Path -LiteralPath $Destination) {
+        Copy-Item -LiteralPath $Destination -Destination "$Destination.backup" -Force
+    }
+    Copy-Item -LiteralPath $Source -Destination $Destination -Force
+    return $true
+}
+
+if (Test-Path -LiteralPath $templatesDir) {
+    foreach ($pair in @(
+        @{ Src = 'MEMORY.md'; Dst = (Join-Path $memDir 'MEMORY.md') },
+        @{ Src = 'USER.md';   Dst = (Join-Path $memDir 'USER.md') },
+        @{ Src = 'SOUL.md';   Dst = (Join-Path $hermesHome 'SOUL.md') }
+    )) {
+        $src = Join-Path $templatesDir $pair.Src
+        if (Install-Template -Source $src -Destination $pair.Dst) {
+            Write-Ok "Installed $($pair.Src) -> $($pair.Dst)"
+        }
+    }
+} else {
+    Write-Warn "Templates directory missing: $templatesDir"
+}
+
+# ── 4. Environment injection into MEMORY.md ──────────────────────────────
+Write-Step '4/7  Injecting detected environment into MEMORY.md'
+
+function Update-MemoryEnvironment {
+    param([string]$MemoryPath)
+
+    if (-not (Test-Path -LiteralPath $MemoryPath)) {
+        Write-Warn "MEMORY.md not found at $MemoryPath - skipping environment injection."
+        return
+    }
+    $content = Read-TextFileUtf8 -Path $MemoryPath
+    $startMarker = '<!-- ENVIRONMENT_START -->'
+    $endMarker = '<!-- ENVIRONMENT_END -->'
+    if ($content.IndexOf($startMarker) -lt 0 -or $content.IndexOf($endMarker) -lt 0) {
+        Write-Warn 'Environment markers missing in MEMORY.md - skipping injection.'
+        return
+    }
+
+    $workspace = Join-Path $HOME 'workspace'
+    $osInfo = "$([System.Environment]::OSVersion.VersionString)"
+
+    $toolLines = New-Object System.Collections.Generic.List[string]
+    $checks = @(
+        @{ Name = 'git';       Command = 'git' },
+        @{ Name = 'node';      Command = 'node' },
+        @{ Name = 'npm';       Command = 'npm' },
+        @{ Name = 'pnpm';      Command = 'pnpm' },
+        @{ Name = 'python';    Command = 'python' },
+        @{ Name = 'uv';        Command = 'uv' },
+        @{ Name = 'docker';    Command = 'docker' },
+        @{ Name = 'ffmpeg';    Command = 'ffmpeg' },
+        @{ Name = 'tesseract'; Command = 'tesseract' }
+    )
+    foreach ($c in $checks) {
+        if (Get-Command $c.Command -ErrorAction SilentlyContinue) {
+            $toolLines.Add("- $($c.Name) is installed") | Out-Null
+        } else {
+            $toolLines.Add("- $($c.Name) is NOT installed") | Out-Null
+        }
+    }
+
+    $elevated = $false
+    try {
+        $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+        $principal = New-Object System.Security.Principal.WindowsPrincipal($identity)
+        $elevated = $principal.IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)
+    } catch {
+        # WindowsIdentity is Windows-only; a non-Windows host simply reports non-elevated.
+        $elevated = $false
+    }
+    if ($elevated) {
+        $adminStatus = 'User has an elevated shell (Administrator rights in this session).'
+    } else {
+        $adminStatus = 'User does NOT have an elevated shell (no Administrator rights in this session).'
+    }
+
+    $block = @(
+        "Workspace environment ($workspace, $osInfo):"
+        ($toolLines -join [Environment]::NewLine)
+        $adminStatus
+        '*(Note for agent: Do not assume tools are available if marked with NOT installed. On Windows, paths are native (C:/...) and shell commands run through Git Bash; use winget for installs, not apt.)*'
+    ) -join [Environment]::NewLine
+
+    $pattern = '(?s)' + [regex]::Escape($startMarker) + '.*?' + [regex]::Escape($endMarker)
+    $replacement = $startMarker + [Environment]::NewLine + $block + [Environment]::NewLine + $endMarker
+    $updated = [regex]::Replace($content, $pattern, [System.Text.RegularExpressions.MatchEvaluator] {
+        param($m)
+        return $replacement
+    })
+    Write-TextFile -Path $MemoryPath -Content $updated
+    Write-Ok "Environment block written to $MemoryPath"
+}
+
+Update-MemoryEnvironment -MemoryPath (Join-Path $memDir 'MEMORY.md')
+
+# ── 5. Vault ──────────────────────────────────────────────────────────────
+Write-Step '5/7  Obsidian vault'
+
+if ($VaultPath) {
+    $vault = $VaultPath
+} else {
+    $vault = Join-Path $HOME 'obsidian\memo'
+}
+# Forward slashes: native Windows Python opens them, and Git Bash does too.
+$vault = $vault -replace '\\', '/'
+$vault = $vault.TrimEnd('/')
+
+$folders = @('01-Audio', '02-Documents', '03-Notes/Transcripts', '03-Notes/Extracted-Docs',
+             '04-Wiki', '05-Projects', '06-Tasks', '07-Daily')
+foreach ($f in $folders) {
+    New-Item -ItemType Directory -Force -Path (Join-Path $vault $f) | Out-Null
+}
+$schemaSource = Join-Path $templatesDir 'WIKI_SCHEMA.md'
+$schemaDest = Join-Path $vault 'WIKI_SCHEMA.md'
+if ((Test-Path -LiteralPath $schemaSource) -and -not (Test-Path -LiteralPath $schemaDest)) {
+    Copy-Item -LiteralPath $schemaSource -Destination $schemaDest -Force
+    Write-Ok 'Copied WIKI_SCHEMA.md into the vault.'
+}
+Write-Ok "Vault ready: $vault"
+
+# ── 6. .env ───────────────────────────────────────────────────────────────
+Write-Step '6/7  ~/.hermes/.env'
+
+$envFile = Join-Path $hermesHome '.env'
+New-Item -ItemType Directory -Force -Path $hermesHome | Out-Null
+
+$envLines = New-Object System.Collections.Generic.List[string]
+if (Test-Path -LiteralPath $envFile) {
+    foreach ($line in [System.IO.File]::ReadAllLines($envFile, [System.Text.Encoding]::UTF8)) {
+        $envLines.Add($line) | Out-Null
+    }
+}
+
+$existingIndex = -1
+for ($i = 0; $i -lt $envLines.Count; $i++) {
+    if ($envLines[$i] -match '^\s*OBSIDIAN_VAULT_DIR\s*=') { $existingIndex = $i; break }
+}
+
+if ($existingIndex -ge 0) {
+    $current = ($envLines[$existingIndex] -replace '^\s*OBSIDIAN_VAULT_DIR\s*=\s*', '').Trim('"', "'")
+    $looksPosix = $current.StartsWith('/')
+    if ($looksPosix) {
+        # A vault path copied from a Linux VPS (/root/obsidian/memo) silently
+        # resolves to C:\root\... on Windows. Rewrite it, keeping a backup.
+        Copy-Item -LiteralPath $envFile -Destination "$envFile.backup" -Force
+        $envLines[$existingIndex] = "OBSIDIAN_VAULT_DIR=$vault"
+        $envText = ($envLines -join [Environment]::NewLine) + [Environment]::NewLine
+        Write-TextFile -Path $envFile -Content $envText
+        Write-Warn "OBSIDIAN_VAULT_DIR pointed at a POSIX path ($current)."
+        Write-Warn "Rewrote it to $vault (backup: $envFile.backup)"
+    } else {
+        $vault = $current -replace '\\', '/'
+        Write-Note "Existing OBSIDIAN_VAULT_DIR kept: $vault"
+        foreach ($f in $folders) {
+            New-Item -ItemType Directory -Force -Path (Join-Path $vault $f) | Out-Null
+        }
+    }
+} else {
+    if ($envLines.Count -gt 0 -and $envLines[$envLines.Count - 1].Trim() -ne '') {
+        $envLines.Add('') | Out-Null
+    }
+    $envLines.Add('# Second Brain Vault Directory') | Out-Null
+    $envLines.Add("OBSIDIAN_VAULT_DIR=$vault") | Out-Null
+    $envText = ($envLines -join [Environment]::NewLine) + [Environment]::NewLine
+    Write-TextFile -Path $envFile -Content $envText
+    Write-Ok "Configured OBSIDIAN_VAULT_DIR in $envFile"
+}
+
+# ── 7. Cron jobs ──────────────────────────────────────────────────────────
+Write-Step '7/7  Scheduled jobs (hermes cron)'
+
+if ($SkipCron) {
+    Write-Note 'Skipped (-SkipCron).'
+} else {
+    $scriptsDir = Join-Path $hermesHome 'scripts'
+    New-Item -ItemType Directory -Force -Path $scriptsDir | Out-Null
+
+    function Get-CronJobIds {
+        param([string]$HermesCli, [string]$JobName)
+        $ids = New-Object System.Collections.Generic.List[string]
+        $raw = & $HermesCli cron list 2>$null
+        $prev = ''
+        foreach ($line in @($raw)) {
+            $clean = ($line -replace "`e\[[0-9;]*m", '')
+            $m = [regex]::Match($clean, '^\s*Name:\s*(.+?)\s*$')
+            if ($m.Success -and $m.Groups[1].Value -eq $JobName) {
+                $pm = [regex]::Match($prev, '^\s*([0-9A-Za-z]+)\b')
+                if ($pm.Success) { $ids.Add($pm.Groups[1].Value) | Out-Null }
+            }
+            $prev = $clean
+        }
+        return $ids
+    }
+
+    $jobs = @(
+        @{ Name = 'second-brain-sync'; File = 'sync-second-brain.sh'; Schedule = '0 */12 * * *';  Desc = 'Sync Second Brain: transcribe, parse, wiki ingest, and push to GitHub' },
+        @{ Name = 'skills-sync';       File = 'sync-skills.sh';       Schedule = '0 0 * * *';     Desc = 'Sync Hermes skills folder with GitHub' },
+        @{ Name = 'daily-reflection';  File = 'daily-reflection.sh';  Schedule = '5 0 * * *';     Desc = 'Generate daily reflection and journal entry' }
+    )
+
+    foreach ($job in $jobs) {
+        $realScript = Join-Path $sbDir $job.File
+        if (-not (Test-Path -LiteralPath $realScript)) {
+            Write-Warn "$($job.File) not found - skipping $($job.Name)"
+            continue
+        }
+
+        # The scheduler only launches scripts that live in HERMES_HOME\scripts,
+        # so each job gets a thin wrapper that execs the real pipeline in Git Bash.
+        $targetForBash = $realScript -replace '\\', '/'
+        $wrapperPath = Join-Path $scriptsDir $job.File
+        $wrapper = "#!/usr/bin/env bash`nexec bash `"$targetForBash`" `"`$@`"`n"
+        Write-TextFile -Path $wrapperPath -Content $wrapper
+
+        foreach ($oldId in (Get-CronJobIds -HermesCli $hermes -JobName $job.Name)) {
+            if ((Invoke-Native -File $hermes -Arguments @('cron', 'remove', $oldId) -AllowFail) -eq 0) {
+                Write-Note "Removed existing job: $($job.Name) ($oldId)"
+            }
+        }
+
+        Invoke-Native -File $hermes -Arguments @(
+            'cron', 'create',
+            '--name', $job.Name,
+            '--script', $job.File,
+            '--no-agent',
+            $job.Schedule,
+            $job.Desc
+        ) | Out-Null
+        Write-Ok "Scheduled: $($job.Name)  [$($job.Schedule)]"
+    }
+
+    # Verify registration instead of trusting the CLI exit codes.
+    $listed = & $hermes cron list 2>$null
+    $listedText = (@($listed) -join "`n") -replace "`e\[[0-9;]*m", ''
+    $missing = @()
+    foreach ($job in $jobs) {
+        if ($listedText -notmatch [regex]::Escape($job.Name)) { $missing += $job.Name }
+    }
+    if ($missing.Count -gt 0) {
+        Write-Warn "Not visible in 'hermes cron list': $($missing -join ', ')"
+    } else {
+        Write-Ok 'All three jobs are registered.'
+    }
+}
+
+# ── Done ──────────────────────────────────────────────────────────────────
+Write-Host ''
+Write-Host '  =============================================================' -ForegroundColor Green
+Write-Host '   Second Brain setup complete - no WSL required.' -ForegroundColor Green
+Write-Host '  =============================================================' -ForegroundColor Green
+Write-Host ''
+Write-Host '  Next steps:' -ForegroundColor Cyan
+Write-Host "    1. hermes doctor                 # verify the install"
+Write-Host "    2. hermes cron list              # confirm the three jobs"
+Write-Host "    3. hermes gateway                # jobs run inside the gateway"
+Write-Host "    4. bash scripts/second-brain/sync-second-brain.sh   # first manual sync"
+Write-Host ''
+Write-Host "  Vault: $vault"
+Write-Host "  Drop audio in 01-Audio/ and documents in 02-Documents/, then sync."
+Write-Host ''

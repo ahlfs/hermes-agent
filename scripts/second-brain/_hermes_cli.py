@@ -13,6 +13,8 @@ Resolution order:
     3. ~/.local/bin/hermes
     4. ~/.hermes/hermes-agent/venv/bin/hermes
     5. ~/.hermes/hermes-agent/.venv/bin/hermes
+    6. Windows: venv\Scripts\hermes.exe and %LOCALAPPDATA%\hermes\bin\hermes.exe
+       (the Windows installer creates the .exe launcher, never venv/bin)
 """
 import os
 import shutil
@@ -23,9 +25,33 @@ NOT_FOUND_MSG = (
     "or add $HOME/.local/bin to PATH."
 )
 
+IS_WINDOWS = os.name == "nt"
+
 
 def _executable(path: Path) -> bool:
     return path.is_file() and os.access(path, os.X_OK)
+
+
+def _candidates() -> "list[Path]":
+    """Install locations to probe after PATH, OS-preferred layout first."""
+    home = Path.home()
+    venv = home / ".hermes" / "hermes-agent" / "venv"
+    dot_venv = home / ".hermes" / "hermes-agent" / ".venv"
+    posix = [
+        home / ".local" / "bin" / "hermes",
+        venv / "bin" / "hermes",
+        dot_venv / "bin" / "hermes",
+    ]
+    # The Windows installer writes hermes.exe into venv\Scripts and may also
+    # provision a launcher under %LOCALAPPDATA%\hermes\bin.
+    windows = [
+        venv / "Scripts" / "hermes.exe",
+        dot_venv / "Scripts" / "hermes.exe",
+    ]
+    local_appdata = os.environ.get("LOCALAPPDATA", "").strip()
+    if local_appdata:
+        windows.insert(0, Path(local_appdata) / "hermes" / "bin" / "hermes.exe")
+    return windows + posix if IS_WINDOWS else posix + windows
 
 
 def resolve_hermes() -> "str | None":
@@ -39,12 +65,7 @@ def resolve_hermes() -> "str | None":
     if found:
         return found
 
-    home = Path.home()
-    for candidate in (
-        home / ".local" / "bin" / "hermes",
-        home / ".hermes" / "hermes-agent" / "venv" / "bin" / "hermes",
-        home / ".hermes" / "hermes-agent" / ".venv" / "bin" / "hermes",
-    ):
+    for candidate in _candidates():
         if _executable(candidate):
             return str(candidate)
     return None

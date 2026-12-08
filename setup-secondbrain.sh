@@ -39,14 +39,30 @@ echo -e "${CYAN}╚════════════════════�
 echo ""
 
 # ── Pre-check: OS Environment ──────────────────────────────────────────────
+# Windows is supported natively — but not through THIS script: steps 2 and 4
+# below provision system packages with apt/dnf/brew and run setup-hermes.sh,
+# which is the POSIX core installer. The Windows path is the PowerShell wizard,
+# which reuses the core install from scripts/install.ps1 and does the Second
+# Brain provisioning (venv Scripts\ layout, templates, vault, cron) natively.
 OS_RAW="$(uname -s 2>/dev/null || echo 'Unknown')"
 case "$OS_RAW" in
     CYGWIN*|MINGW*|MSYS*)
         echo -e "${YELLOW}⚠ Terdeteksi lingkungan Windows ($OS_RAW).${NC}"
-        echo "   Hermes Second Brain Edition dirancang untuk Linux & macOS."
-        echo "   Untuk pengguna Windows, sangat disarankan menggunakan WSL2 (Ubuntu di Windows)"
-        echo "   agar Python venv, cron jobs, dan symlink berjalan sempurna."
         echo ""
+        echo "   Hermes Second Brain Edition mendukung Windows secara native,"
+        echo "   tetapi wizard ini (bash) memanggil setup-hermes.sh yang POSIX-only."
+        echo "   Pakai wizard PowerShell sebagai gantinya — tidak perlu WSL:"
+        echo ""
+        echo "     # 1) core Hermes (sekali saja, jika belum ada)"
+        echo "     iex (irm https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.ps1)"
+        echo ""
+        echo "     # 2) Second Brain Edition"
+        echo "     powershell -ExecutionPolicy Bypass -File .\\setup-secondbrain.ps1"
+        echo ""
+        echo "   Jika Anda memang ingin menjalankan wizard bash ini, gunakan WSL2"
+        echo "   (Ubuntu) — semua langkah di bawah dirancang untuk lingkungan POSIX."
+        echo ""
+        exit 1
         ;;
 esac
 

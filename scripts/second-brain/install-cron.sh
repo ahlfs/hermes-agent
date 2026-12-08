@@ -18,28 +18,42 @@ error()   { echo -e "${RED}[ERROR]${NC} $*" >&2; }
 
 # Get absolute path to the scripts
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+
+# Shared platform helpers (venv layout, hermes launcher, .env parsing).
+# shellcheck source=./sb_platform.sh
+. "$SCRIPT_DIR/sb_platform.sh"
+
 SYNC_SCRIPT="$SCRIPT_DIR/sync-second-brain.sh"
 SKILLS_SCRIPT="$SCRIPT_DIR/sync-skills.sh"
 REFLECTION_SCRIPT="$SCRIPT_DIR/daily-reflection.sh"
 
-# Find hermes binary (cron has no shell rc, so fall back to the install paths)
-HERMES_BIN="${HERMES_BIN:-$(which hermes 2>/dev/null || true)}"
-if [ -z "$HERMES_BIN" ]; then
-  for candidate in \
-    "$HOME/.local/bin/hermes" \
-    "$HOME/.hermes/hermes-agent/venv/bin/hermes" \
-    "$HOME/.hermes/hermes-agent/.venv/bin/hermes"; do
-    if [ -x "$candidate" ]; then
-      HERMES_BIN="$candidate"
-      break
-    fi
-  done
+if sb_is_windows; then
+  info "Platform: Windows ($SB_UNAME) via Git Bash"
 fi
+
+# Find hermes binary (cron has no shell rc, so fall back to the install paths).
+# HERMES_BIN is authoritative when set; sb_hermes_bin adds the Windows install
+# locations (venv\Scripts\hermes.exe, %LOCALAPPDATA%\hermes\bin) on top of the
+# POSIX ones.
+HERMES_BIN="${HERMES_BIN:-$(sb_hermes_bin || true)}"
 if [ ! -x "${HERMES_BIN:-}" ]; then
   error "hermes binary not found. Set HERMES_BIN=/path/to/hermes and retry."
   exit 1
 fi
 export HERMES_BIN
+info "Using hermes: $HERMES_BIN"
+
+# .sh jobs are launched by the scheduler through bash (cron/scheduler_script.py).
+# On Windows that means Git Bash must be discoverable from the *gateway*
+# process, not just from this terminal.
+if ! command -v bash >/dev/null 2>&1; then
+  if sb_is_windows; then
+    error "bash not found. Hermes runs .sh cron jobs through Git Bash."
+    error "Install Git for Windows: winget install --id Git.Git"
+    exit 1
+  fi
+  warn "bash not found on PATH — the scheduler may fail to launch these jobs."
+fi
 
 info "Setting up Hermes Cron Jobs..."
 
@@ -53,7 +67,7 @@ for script in "$SYNC_SCRIPT" "$SKILLS_SCRIPT" "$REFLECTION_SCRIPT"; do
     basename_script="$(basename "$script")"
     rm -f "$HERMES_SCRIPTS_DIR/$basename_script"
     cat > "$HERMES_SCRIPTS_DIR/$basename_script" <<WRAPPER
-#!/bin/bash
+#!/usr/bin/env bash
 exec bash "$script" "\$@"
 WRAPPER
     chmod +x "$HERMES_SCRIPTS_DIR/$basename_script"
@@ -61,16 +75,35 @@ WRAPPER
 done
 info "Created wrapper scripts in $HERMES_SCRIPTS_DIR"
 
-# Remove existing hermes cron jobs with matching names (to avoid duplicates)
+# Remove existing hermes cron jobs with matching names (to avoid duplicates).
+# Parsing is plain awk: job ids precede `Name:` in the listing, and grep -oP
+# (PCRE) is unavailable in Git Bash's grep.
 CRON_LIST=$("$HERMES_BIN" cron list 2>/dev/null || true)
 for job_name in "second-brain-sync" "skills-sync" "daily-reflection"; do
   # Parse job IDs from the multi-line output format:
   #   <id> [active]
   #     Name:      <name>
-  matched_ids=$(echo "$CRON_LIST" | grep -B1 "Name:.*$job_name" | grep -oP '^\s+\K[a-f0-9]+' || true)
+  matched_ids=$(printf '%s\n' "$CRON_LIST" | awk -v want="$job_name" '
+    {
+      if ($0 ~ /^[[:space:]]*Name:/) {
+        name = $0
+        sub(/^[[:space:]]*Name:[[:space:]]*/, "", name)
+        sub(/[[:space:]]+$/, "", name)
+        if (name == want) {
+          id = prev
+          sub(/^[[:space:]]+/, "", id)
+          sub(/[[:space:]].*/, "", id)
+          if (id ~ /^[0-9a-f]+$/) print id
+        }
+      }
+      prev = $0
+    }
+  ')
   if [ -n "$matched_ids" ]; then
     for job_id in $matched_ids; do
-      "$HERMES_BIN" cron remove "$job_id" 2>/dev/null && warn "Removed existing job: $job_name ($job_id)" || true
+      if "$HERMES_BIN" cron remove "$job_id" 2>/dev/null; then
+        warn "Removed existing job: $job_name ($job_id)"
+      fi
     done
   fi
 done
@@ -125,3 +158,7 @@ fi
 
 echo
 success "All cron jobs installed! View them with: hermes cron list"
+if sb_is_windows; then
+  info "Jobs run inside the Hermes gateway. Start it with: hermes gateway"
+  info "(The Windows installer also registers a Hermes_Gateway Scheduled Task.)"
+fi

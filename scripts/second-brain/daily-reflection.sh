@@ -24,13 +24,19 @@ error()   { echo -e "${RED}[ERROR]${NC} $*" >&2; }
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
-# Find Python — prefer the second-brain venv, fall back to system python3
-VENV_PYTHON="$HOME/.hermes/venv-second-brain/bin/python"
-if [ ! -x "$VENV_PYTHON" ]; then
-  VENV_PYTHON="$HOME/lam-cyberlab/.venv-second-brain/bin/python"
+# Shared platform helpers (venv layout, hermes launcher, .env parsing).
+# shellcheck source=./sb_platform.sh
+. "$SCRIPT_DIR/sb_platform.sh"
+
+if sb_is_windows; then
+  info "Platform: Windows ($SB_UNAME) — using Git Bash paths"
 fi
-if [ ! -x "$VENV_PYTHON" ]; then
-  VENV_PYTHON="python3"
+
+# Find Python — Second Brain venv (bin/python or Scripts/python.exe), else PATH.
+if ! VENV_PYTHON="$(sb_python_cmd)"; then
+  error "No Python interpreter found (checked the venv and PATH)."
+  sb_missing_tool_hints python
+  exit 1
 fi
 
 info "Starting Daily Reflection & Autonomous Learning Pipeline..."

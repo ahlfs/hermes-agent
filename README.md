@@ -61,7 +61,7 @@ This is a custom fork of Hermes Agent **modified and maintained by Ahlfs**, feat
 
 Follow these steps to install the LAM-Cyberlab compatible version of Hermes Agent.
 
-> **⚠️ WINDOWS USERS**: This project heavily relies on Linux packages (like `apt install ffmpeg`) and Bash scripts. Git Bash or native PowerShell will **not** work for the Second Brain pipeline. You **must** install and use **[WSL2 (Windows Subsystem for Linux)](https://learn.microsoft.com/en-us/windows/wsl/install)** to follow these steps.
+> **🪟 WINDOWS USERS**: Windows is supported **natively — no WSL required.** Use the PowerShell wizard (`install-secondbrain.ps1` or `setup-secondbrain.ps1`): it creates the Second Brain venv in the Windows `Scripts\` layout, installs the memory templates, builds the vault, and registers the cron jobs. The `.sh` pipeline then runs under **Git Bash**, which the official Hermes installer provisions and records in `HERMES_GIT_BASH_PATH`. The bash wizard (`setup-secondbrain.sh`) is POSIX-only and will redirect you to the PowerShell one — that is expected behaviour, not a broken install. Pick WSL2 only if you specifically want the vault on a Linux filesystem.
 
 ### Prerequisites
 
@@ -97,6 +97,14 @@ The Second Brain pipeline requires `ffmpeg` (for audio transcription) and `tesse
 sudo apt update && sudo apt install -y ffmpeg tesseract-ocr
 ```
 
+**Windows (native, PowerShell):**
+```powershell
+winget install --id Git.Git
+winget install --id Gyan.FFmpeg
+winget install --id UB-Mannheim.TesseractOCR
+```
+> On Windows, FFmpeg on PATH is a convenience rather than a hard requirement: `faster-whisper` pulls in PyAV, whose wheel bundles its own FFmpeg binaries. Tesseract is only needed for image OCR.
+
 **macOS (via Homebrew):**
 ```bash
 brew install ffmpeg tesseract
@@ -130,7 +138,19 @@ cd ~/.hermes/hermes-agent
 ./setup-secondbrain.sh
 ```
 
-The `./setup-secondbrain.sh` script automatically provisions all foundations:
+**Method 3: Windows (native, PowerShell — no WSL):**
+```powershell
+# One-line installer (clones/updates the fork, then runs the wizard)
+irm https://raw.githubusercontent.com/ahlfs/hermes-agent/main/install-secondbrain.ps1 | iex
+```
+Or after cloning manually:
+```powershell
+cd $HOME\.hermes\hermes-agent
+powershell -ExecutionPolicy Bypass -File .\setup-secondbrain.ps1
+```
+Requires the Hermes core first (`iex (irm https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.ps1)`) and Git for Windows. The wizard itself is pure PowerShell; only the scheduled `.sh` pipeline runs through Git Bash.
+
+The `./setup-secondbrain.sh` script (Linux / macOS / WSL2) automatically provisions all foundations:
 - System package check & auto-installation (`ffmpeg`, `tesseract-ocr`, `build-essential`)
 - Standalone `Node.js` runtime provisioning (no root/sudo required)
 - Installing `uv`, Python 3.11, and core Hermes dependencies + CLI symlinks
@@ -139,6 +159,13 @@ The `./setup-secondbrain.sh` script automatically provisions all foundations:
 - Memory templates (`MEMORY.md`, `USER.md`, `SOUL.md`) with dynamic OS detection
 - Structuring the Obsidian Vault (`~/obsidian/memo`) & configuring `.env`
 - Setting up automatic Cron jobs (every 12h sync & midnight daily reflection)
+
+The PowerShell wizard (`setup-secondbrain.ps1`) provisions the same Second Brain layer natively, and leaves the core install to the official installer:
+- Isolated venv in the Windows layout (`%USERPROFILE%\.hermes\venv-second-brain\Scripts\python.exe`) + requirements
+- Memory templates + Windows environment injection into `MEMORY.md`
+- Obsidian vault structure (`%USERPROFILE%\obsidian\memo`) and `OBSIDIAN_VAULT_DIR` written in forward-slash `C:/...` form so native Python and Git Bash agree
+- Import smoke test (`faster_whisper`, `pypdf`, `PIL`) so a broken wheel fails at setup, not at the 12h cron
+- Cron jobs registered through `hermes cron`, executed by the gateway via Git Bash
 
 > **Note (If migrating from an existing official Hermes install):**
 > You don't need to delete your folder. Simply switch the git remote to this fork and run the setup:

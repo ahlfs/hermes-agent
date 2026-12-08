@@ -23,24 +23,32 @@ error()   { echo -e "${RED}[ERROR]${NC} $*" >&2; }
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
+# Shared platform helpers (venv layout, hermes launcher, .env parsing).
+# shellcheck source=./sb_platform.sh
+. "$SCRIPT_DIR/sb_platform.sh"
+
+if sb_is_windows; then
+  info "Platform: Windows ($SB_UNAME) — using Git Bash paths"
+fi
+
 # Load env from ~/.hermes/.env if present
 HERMES_ENV="$HOME/.hermes/.env"
 if [ -f "$HERMES_ENV" ]; then
-  export $(grep -v '^#' "$HERMES_ENV" | grep -v '^\s*$' | xargs)
+  sb_load_env "$HERMES_ENV" || true
 fi
 
 if [ -z "${OBSIDIAN_VAULT_DIR:-}" ]; then
-  export OBSIDIAN_VAULT_DIR="${SECOND_BRAIN_VAULT:-$HOME/obsidian/memo}"
+  OBSIDIAN_VAULT_DIR="${SECOND_BRAIN_VAULT:-$(sb_default_vault)}"
 fi
+OBSIDIAN_VAULT_DIR="$(sb_norm_path "$OBSIDIAN_VAULT_DIR")"
+export OBSIDIAN_VAULT_DIR
 export SECOND_BRAIN_VAULT="$OBSIDIAN_VAULT_DIR"
 
-# Find Python
-VENV_PYTHON="$HOME/.hermes/venv-second-brain/bin/python"
-if [ ! -x "$VENV_PYTHON" ]; then
-  VENV_PYTHON="$HOME/lam-cyberlab/.venv-second-brain/bin/python"
-fi
-if [ ! -x "$VENV_PYTHON" ]; then
-  VENV_PYTHON="python3"
+# Find Python — Second Brain venv (bin/python or Scripts/python.exe), else PATH.
+if ! VENV_PYTHON="$(sb_python_cmd)"; then
+  error "No Python interpreter found (checked the venv and PATH)."
+  sb_missing_tool_hints python
+  exit 1
 fi
 
 info "Starting Second Brain Cloud Backup Pipeline..."

@@ -28,33 +28,40 @@ error()   { echo -e "${RED}[ERROR]${NC} $*" >&2; }
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
+# Shared platform helpers (venv layout, hermes launcher, .env parsing).
+# shellcheck source=./sb_platform.sh
+. "$SCRIPT_DIR/sb_platform.sh"
+
 # ── Pre-flight checks ───────────────────────────────────────────────────
 info "Checking prerequisites..."
+if sb_is_windows; then
+  info "Platform: Windows ($SB_UNAME) — using Git Bash paths"
+fi
 
 # Check: git installed
 if ! command -v git >/dev/null 2>&1; then
   error "'git' not found. Please install it first:"
-  echo "  Ubuntu/Debian: sudo apt install git"
-  echo "  macOS:         brew install git"
+  sb_missing_tool_hints git
   exit 1
 fi
 
 # Check: ffmpeg installed (needed for audio transcription)
 if ! command -v ffmpeg >/dev/null 2>&1; then
-  warn "'ffmpeg' not found. Pass 1 (audio transcription) will fail."
-  warn "Install with: sudo apt install ffmpeg  (or: brew install ffmpeg)"
+  warn "'ffmpeg' not found on PATH. Pass 1 (audio transcription) may still work —"
+  warn "faster-whisper pulls PyAV, which bundles its own FFmpeg binaries."
+  sb_missing_tool_hints ffmpeg | sed 's/^/  /' >&2
 fi
 
 # Check: tesseract installed (needed for OCR)
 if ! command -v tesseract >/dev/null 2>&1; then
   warn "'tesseract' not found. Pass 2 (image OCR) may be limited."
-  warn "Install with: sudo apt install tesseract-ocr  (or: brew install tesseract)"
+  sb_missing_tool_hints tesseract | sed 's/^/  /' >&2
 fi
 
 # Load env from ~/.hermes/.env if present
 HERMES_ENV="$HOME/.hermes/.env"
 if [ -f "$HERMES_ENV" ]; then
-  export $(grep -v '^#' "$HERMES_ENV" | grep -v '^\s*$' | xargs)
+  sb_load_env "$HERMES_ENV" || true
 else
   warn "$HERMES_ENV not found. Using default values."
   warn "Create a .env file with OBSIDIAN_VAULT_DIR for best results."
@@ -63,22 +70,28 @@ fi
 # Harmonize env vars: OBSIDIAN_VAULT_DIR is canonical (from PRD),
 # SECOND_BRAIN_VAULT is legacy fallback.
 if [ -z "${OBSIDIAN_VAULT_DIR:-}" ]; then
-  export OBSIDIAN_VAULT_DIR="${SECOND_BRAIN_VAULT:-$HOME/obsidian/memo}"
+  OBSIDIAN_VAULT_DIR="${SECOND_BRAIN_VAULT:-$(sb_default_vault)}"
+  export OBSIDIAN_VAULT_DIR
   warn "OBSIDIAN_VAULT_DIR not set. Using default: $OBSIDIAN_VAULT_DIR"
 fi
+# Windows .env files may carry backslashes; normalize so bash and native
+# Python agree on the same directory.
+OBSIDIAN_VAULT_DIR="$(sb_norm_path "$OBSIDIAN_VAULT_DIR")"
+export OBSIDIAN_VAULT_DIR
 # Also set SECOND_BRAIN_VAULT for backward compat with any external tool
 export SECOND_BRAIN_VAULT="$OBSIDIAN_VAULT_DIR"
 
-# Find Python — prefer the second-brain venv, fall back to system python3
-VENV_PYTHON="$HOME/.hermes/venv-second-brain/bin/python"
-if [ ! -x "$VENV_PYTHON" ]; then
-  # Try the lam-cyberlab venv as second fallback
-  VENV_PYTHON="$HOME/lam-cyberlab/.venv-second-brain/bin/python"
-fi
-if [ ! -x "$VENV_PYTHON" ]; then
+# Find Python — prefer the second-brain venv (bin/python or Scripts/python.exe),
+# fall back to the interpreter on PATH.
+if ! VENV_PYTHON="$(sb_venv_python)"; then
   error "Second-brain venv not found. Please run setup first:"
   echo "  cd ~/.hermes/hermes-agent"
-  echo "  bash scripts/second-brain/setup-venv.sh"
+  if sb_is_windows; then
+    echo "  powershell -ExecutionPolicy Bypass -File .\\setup-secondbrain.ps1"
+    echo "  (or in Git Bash: bash scripts/second-brain/setup-venv.sh)"
+  else
+    echo "  bash scripts/second-brain/setup-venv.sh"
+  fi
   exit 1
 fi
 
@@ -86,21 +99,10 @@ fi
 # that excludes ~/.local/bin, so `command -v hermes` fails there even though the
 # install is healthy — which used to skip passes 3 and 4 silently. Resolve the
 # binary once, export it as HERMES_BIN, and put its directory on PATH so the
-# Python passes use the same install.
+# Python passes use the same install. sb_hermes_bin also covers the Windows
+# layout (venv\Scripts\hermes.exe, %LOCALAPPDATA%\hermes\bin).
 if [ -z "${HERMES_BIN:-}" ]; then
-  if command -v hermes >/dev/null 2>&1; then
-    HERMES_BIN="$(command -v hermes)"
-  else
-    for candidate in \
-      "$HOME/.local/bin/hermes" \
-      "$HOME/.hermes/hermes-agent/venv/bin/hermes" \
-      "$HOME/.hermes/hermes-agent/.venv/bin/hermes"; do
-      if [ -x "$candidate" ]; then
-        HERMES_BIN="$candidate"
-        break
-      fi
-    done
-  fi
+  HERMES_BIN="$(sb_hermes_bin || true)"
 fi
 if [ -n "${HERMES_BIN:-}" ] && [ -x "${HERMES_BIN:-}" ]; then
   export HERMES_BIN

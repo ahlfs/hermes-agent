@@ -112,6 +112,8 @@ def main() -> int:
                 [hermes_bin, "-z", prompt, "-t", "memory", "--yolo"],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=TIMEOUT_S,
             )
         except FileNotFoundError:

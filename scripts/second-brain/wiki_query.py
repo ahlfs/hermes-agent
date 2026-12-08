@@ -235,7 +235,7 @@ def call_agent(prompt: str) -> tuple[str | None, str]:
     if MODEL:
         cmd += ["-m", MODEL]
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT_S)
+        result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=TIMEOUT_S)
     except FileNotFoundError:
         return None, f"hermes CLI vanished: {hermes_bin}"
     except subprocess.TimeoutExpired:

@@ -294,7 +294,7 @@ def check_contradictions(pages: list[Path], page_links: dict[str, list[str]]) ->
             if MODEL:
                 cmd += ["-m", MODEL]
             try:
-                result = subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT_S)
+                result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=TIMEOUT_S)
             except (FileNotFoundError, subprocess.TimeoutExpired):
                 continue
             if result.returncode != 0:

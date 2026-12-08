@@ -50,7 +50,7 @@ if hermes_bin is None:
 cmd = [hermes_bin, "-z", prompt, "-t", "memory", "--yolo"]
 
 try:
-    result = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+    result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180)
     if result.returncode == 0:
         print("[SUCCESS] Self-reflection processed cleanly through Hermes memory subsystem.")
         print(result.stdout.strip()[:300])

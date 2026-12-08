@@ -18,12 +18,12 @@ def get_hermes_env():
     port = "8642" # Default Hermes API port
     
     if env_path.exists():
-        with open(env_path, "r") as f:
+        with open(env_path, "r", encoding="utf-8", errors="replace") as f:
             for line in f:
                 if line.startswith("API_SERVER_KEY="):
-                    api_key = line.split("=")[1].strip()
+                    api_key = line.split("=", 1)[1].strip()
                 elif line.startswith("API_SERVER_PORT="):
-                    port = line.split("=")[1].strip()
+                    port = line.split("=", 1)[1].strip()
     return api_key, port
 
 def call_hermes_api(prompt: str, temperature: float = 0.3, timeout: int = 120) -> str:

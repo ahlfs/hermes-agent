@@ -129,7 +129,7 @@ Provide a clean, comprehensive markdown summary explaining the architecture, key
                 if hermes_bin is None:
                     raise RuntimeError("hermes CLI not found (set HERMES_BIN or add ~/.local/bin to PATH)")
                 web_cmd = [hermes_bin, "-z", research_prompt, "-t", "web", "--yolo"]
-                web_res = subprocess.run(web_cmd, capture_output=True, text=True, timeout=120)
+                web_res = subprocess.run(web_cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
                 if web_res.returncode == 0 and web_res.stdout.strip():
                     body_content += f"\n\n## Extended Research & Best Practices\n{web_res.stdout.strip()}"
                     research_count += 1
