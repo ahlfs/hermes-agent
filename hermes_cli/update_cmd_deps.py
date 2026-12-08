@@ -781,7 +781,8 @@ def _abort_dependency_sync_if_self_locked(gateway_resume=None) -> None:
     else:
         return
     if gateway_resume is not None:
-        _m()._resume_windows_gateways_after_update(gateway_resume)
+        from hermes_cli.update_cmd_windows import _resume_windows_gateways_at_exit
+        _resume_windows_gateways_at_exit(gateway_resume)
     sys.exit(exit_code)
 
 
